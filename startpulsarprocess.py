@@ -126,7 +126,7 @@ for pulsardir in pulsardirs:
                     	print("Current source (%s) is being processed on %s:%s" % (result[0][0],result[0][1],result[0][2]))
                         #continue
                         break
-		    elif (t1[0] in rdq_files) or (t1[1] in rdq_files):
+		    elif (t1[0] in scheduled_files) or (t1[1] in scheduled_files):
 			print("Current source (%s) is being scheduled for Deletion" % result[0][0])
 			#continue
                         break
@@ -199,7 +199,7 @@ for pulsardir in pulsardirs:
                         print("Current source (%s) is being processed on %s:%s" % (result[0][0], result[0][1], result[0][2]))
                         #continue
                         break
-		    elif (t1[0] in rdq_files) or (t1[1] in rdq_files):
+		    elif (t1[0] in scheduled_files) or (t1[1] in scheduled_files):
                         if len(result)!=0:
                             print("Current source (%s) is being scheduled for Deletion" % result[0][0])
                             #continue
