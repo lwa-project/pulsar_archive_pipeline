@@ -112,28 +112,28 @@ for pulsardir in pulsardirs:
                     result = c.fetchall()
                     c.execute("SELECT object,node,dir FROM processing WHERE filename1=? AND filename2=?",t1)
                     result = c.fetchall()
-		    # identify files added for deletion
-		    scheduled_files=[]
-		    rdq_files=glob.glob(RDQ_PATH +"pulsar-*")
-		    if len(rdq_files) !=0:
-		    	for ii in rdq_files:
-		    		data_file=open(ii)
-				reader=data_file.readline()
-				scheduled_files.append(reader.split()[1])
-				data_file.close()
-			
+                    # identify files added for deletion
+                    scheduled_files=[]
+                    rdq_files=glob.glob(RDQ_PATH +"pulsar-*")
+                    if len(rdq_files) !=0:
+                        for ii in rdq_files:
+                        	data_file=open(ii)
+                        	reader=data_file.readline()
+                        	scheduled_files.append(reader.split()[1])
+                        	data_file.close()
+                        
                     if len(result) != 0:
                     	print("Current source (%s) is being processed on %s:%s" % (result[0][0],result[0][1],result[0][2]))
                         #continue
-                        break
-		    elif (t1[0] in scheduled_files) or (t1[1] in scheduled_files):
-			print("Current source (%s) is being scheduled for Deletion" % result[0][0])
-			#continue
-                        break
-		    elif (os.access(t1[0], os.R_OK)==False) or (os.access(t1[1], os.R_OK)==False):
-			print("Current source (%s) is being written" % pulsarname)
-		    	#continue
-                        break
+                    	break
+                    elif (t1[0] in scheduled_files) or (t1[1] in scheduled_files):
+                    	print("Current source (%s) is being scheduled for Deletion" % result[0][0])
+                        #continue
+                    	break
+                    elif (os.access(t1[0], os.R_OK)==False) or (os.access(t1[1], os.R_OK)==False):
+                    	print("Current source (%s) is being written" % pulsarname)
+                    	#continue
+                    	break
                     else:
                         print(result)
                         
@@ -142,9 +142,9 @@ for pulsardir in pulsardirs:
                     c.execute("INSERT INTO processing (object,filename1,filename2,node,dir,status) VALUES (?,?,?,?,?,?)",t1)
                     conn.commit()
                     try:
-                        os.mkdir(pulsarname)
+                    	os.mkdir(pulsarname)
                     except:
-                        pass
+                    	pass
                     os.chdir(pulsarname)
                     os.mkdir(str(int(mjd)))
                     os.chdir(str(int(mjd)))
@@ -154,7 +154,7 @@ for pulsardir in pulsardirs:
                         cmd = "%s %s 0 %s" % (os.path.join(SCRIPT_PATH, "makereducepulsar.py"), pulsarname, filename)
                     else:
                         cmd = "%s %s 0 %s" % (os.path.join(SCRIPT_PATH, "makereducepulsar.py"), pulsarname, os.path.join(pulsardir, partnerfile))
-	            makefilename = "Make_%s.psr" % pulsarname	
+                    makefilename = "Make_%s.psr" % pulsarname	
                     with open(makefilename,"w") as outfile:
                         p = subprocess.Popen(cmd, shell=True, stdout=outfile, stderr=subprocess.STDOUT)
                         p.communicate()
@@ -163,7 +163,7 @@ for pulsardir in pulsardirs:
                     p = subprocess.Popen(cmd,shell=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
                     p.communicate()
                     print(hostname)
-		    if hostname=="lwaucf3" or hostname=="lwaucf1" or hostname=="lwaucf2":
+                    if hostname=="lwaucf3" or hostname=="lwaucf1" or hostname=="lwaucf2":
                         cmd = "(time make -j6 -l14 -f %s &)" % makefilename 
                         print(cmd)
                     else:
@@ -195,21 +195,21 @@ for pulsardir in pulsardirs:
                                 scheduled_files.append(reader.split()[1])
                                 data_file.close()
                      
-		    if len(result) != 0:
+                    if len(result) != 0:
                         print("Current source (%s) is being processed on %s:%s" % (result[0][0], result[0][1], result[0][2]))
                         #continue
                         break
-		    elif (t1[0] in scheduled_files) or (t1[1] in scheduled_files):
+                    elif (t1[0] in scheduled_files) or (t1[1] in scheduled_files):
                         if len(result)!=0:
                             print("Current source (%s) is being scheduled for Deletion" % result[0][0])
                             #continue
                             break
-		    elif (os.access(t1[0], os.R_OK)==False) or (os.access(t1[1], os.R_OK)==False):
-			if len(result)!=0:
+                    elif (os.access(t1[0], os.R_OK)==False) or (os.access(t1[1], os.R_OK)==False):
+                        if len(result)!=0:
                             print("Current source (%s) is being written" % result[0][0])
                             #continue
                             break
-		    else:	
+                    else:	
                     	print(result)
                     print("Starting new process : %s %s %s" % (pulsarname, basefilename, partnerfile))
                     t1 = (pulsarname,filename,os.path.join(pulsardir,partnerfile),hostname,mydir,'processing')
@@ -226,12 +226,12 @@ for pulsardir in pulsardirs:
                         p = subprocess.Popen(cmd, shell=True, stdout=outfile, stderr=subprocess.STDOUT)
                         p.communicate()
                     print(hostname)
-		    if hostname=="lwaucf3" or hostname=="lwaucf1" or hostname=="lwaucf2" or hostname=="lwaucf6":    
+                    if hostname=="lwaucf3" or hostname=="lwaucf1" or hostname=="lwaucf2" or hostname=="lwaucf6":    
                     	cmd = "(time make -j6 -l14 -f %s &)" % makefilename
-		        print(cmd)
-		    else:
-		        cmd = "(time make -j3 -l7 -f %s &)" % makefilename
-		        print(cmd)
+                    	print(cmd)
+                    else:
+                        cmd = "(time make -j3 -l7 -f %s &)" % makefilename
+                        print(cmd)
                     with open("reducepulsar.out", "w") as outfile:
                         p = subprocess.Popen(cmd, shell=True, stdout=outfile, stderr=subprocess.STDOUT)
                         p.communicate()
