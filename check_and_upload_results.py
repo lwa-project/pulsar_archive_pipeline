@@ -9,7 +9,7 @@ import sqlite3
 import socket
 
 from common import DATABASE_PATH
-import crontab
+#import crontab
 
 checkpsr = sys.argv[1]
 
@@ -90,12 +90,12 @@ if __name__ == "__main__":
     os.chdir(pulsardirname)
 
     #controls for removing the existing cronjob 
-    cron=crontab.CronTab(user='pulsar')
-    for job in cron:
-        if job.command.find(pulsarname)>0:
-            cron.remove(job)
-	    #job.delete()
-    cron.write()
+    #cron=crontab.CronTab(user='pulsar')
+    #for job in cron:
+    #    if job.command.find(pulsarname)>0:
+    #        cron.remove(job)
+    #        #job.delete()
+    #cron.write()
 
     cmd = "rsync -rP --bwlimit=50000 %s lda10g.alliance.unm.edu:/FileStore/PulsarArchive/%s/" % (mjd,pulsarname)
     p = subprocess.Popen(cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
