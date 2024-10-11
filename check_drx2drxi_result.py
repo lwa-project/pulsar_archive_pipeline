@@ -7,7 +7,7 @@ with open(sys.argv[1],'r') as fh:
     for line in fh.readlines():
         if '%' in line:
             pars = line.split()
-            print("got pars")
+            #print("got pars")
             #res = pars[len(pars)-2].split()
             #print(res)
             drx2drxi2_res = float(pars[len(pars)-2].strip('%'))
