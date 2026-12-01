@@ -17,6 +17,7 @@ import subprocess
 import argparse
 
 from common import *
+import review
 
 
 RMRD = "/usr/local/bin/rmrd"
@@ -60,7 +61,7 @@ def find_archived(jobs):
     return set(job['id'] for job, path in zip(jobs, paths) if path in found)
 
 
-def review(conn):
+def show_attention(conn):
     """
     Print the jobs that need someone's attention.
     """
@@ -91,7 +92,7 @@ def main(args):
         sys.exit(1)
 
     conn = connect()
-    review(conn)
+    show_attention(conn)
 
     statuses = ['completed']
     if args.include_failed_obs:
@@ -106,6 +107,7 @@ def main(args):
     archived = find_archived([job for job in jobs if job['status'] == 'completed'])
 
     print("== Raw data that can be deleted")
+    print("  Review pages: %s/index.html" % REVIEW_PATH)
     ready = []
     for job in jobs:
         note = ''
@@ -113,6 +115,12 @@ def main(args):
             note = "  ** NOT FOUND in the archive, will not delete **"
         elif job['status'] == 'failed-obs':
             note = "  (failed-obs: %s)" % job['reason']
+        elif job['status'] == 'completed':
+            summary = review.load_summary(job)
+            if summary is None:
+                note = "  (no review page)"
+            elif summary['flags']:
+                note = "  review: %s" % '; '.join(summary['flags'])
         if not note.startswith('  **'):
             ready.append(job)
         print("  %4i  %-12s MJD %i  %10s%s" % (job['id'], job['psr'], job['mjd'], format_size(raw_size(job)), note))
@@ -137,9 +145,11 @@ def main(args):
             new_status = 'discarded' if job['status'] == 'failed-obs' else 'cleaned'
             conn.execute("UPDATE jobs SET status=?, updated=? WHERE id=?", (new_status, time.time(), job['id']))
             conn.commit()
+            review.remove_review(job)
             print("Job %i: raw data queued for deletion" % job['id'])
         else:
             print("Job %i: rmrd failed, leaving the job as it is" % job['id'])
+    review.build_index()
     conn.close()
 
 

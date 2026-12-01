@@ -16,6 +16,7 @@ import argparse
 from socket import gethostname
 
 from common import *
+import review
 
 
 # Expected number of outputs: (allowed .ar counts, _subs_ FITS count, .pfd count)
@@ -91,6 +92,15 @@ def main(args):
             set_status(conn, job, 'failed-v', "job directory is %s after cleanup, larger than expected" % format_size(size))
             continue
 
+        # Build the review page while the products are still here.  A problem
+        # with the review should not hold up archiving.
+        try:
+            summary = review.write_review(job, jobdir)
+            if summary['flags']:
+                print("Job %i: review flags: %s" % (job['id'], '; '.join(summary['flags'])))
+        except Exception as e:
+            print("Job %i: could not build the review page: %s" % (job['id'], e))
+            
         pulsardir = os.path.dirname(jobdir)
         cmd = ['rsync', '-rP', '--bwlimit=50000',
                '--exclude=make.pid', '--exclude=make.status', '--exclude=archive.log', '--exclude=archive.err',

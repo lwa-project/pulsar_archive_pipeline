@@ -10,7 +10,7 @@ from socket import gethostname
 __version__ = "0.3"
 __all__ = ['DATA_PATH', 'DATABASE_PATH', 'DATABASE', 'PULSARS_DATABASE', 'SKIP_FILE',
            'TZPAR_PATH', 'SCRIPT_PATH', 'RDQ_PATH', 'PAUSED_PIDS_PATH', 'CORRELATOR_FLAG_PATHS',
-           'ARCHIVE_HOST', 'ARCHIVE_PATH', 'NODES', 'LARGE_PULSARS', 'LARGE_NODES',
+           'ARCHIVE_HOST', 'ARCHIVE_PATH', 'REVIEW_PATH', 'NODES', 'LARGE_PULSARS', 'LARGE_NODES',
            'MAX_SIZE_DIFF', 'MAX_JOB_SIZE', 'MIN_FILE_AGE',
            'STATUSES', 'FAILED_STATUSES', 'VERDICTS',
            'connect', 'find_script_pids', 'exit_if_running',
@@ -42,6 +42,10 @@ CORRELATOR_FLAG_PATHS = ["/home/eLWA/%s", "/home/jdowell/%s"]
 # Where reduced data products are archived
 ARCHIVE_HOST = "lda10g.alliance.unm.edu"
 ARCHIVE_PATH = "/FileStore/PulsarArchive"
+
+# Where review pages are written.  This is meant to be served by the web
+# server on the head node (e.g. as ~pulsar/review/).
+REVIEW_PATH = "/home/pulsar/public_html/review"
 
 # Processing nodes.  Each node reduces one observation at a time in its
 # working directory.

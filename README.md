@@ -42,9 +42,9 @@ The layout follows eLWA_job_manager: each stage is a separate script run by
                └──────────┬──────────┘
                           │
                ┌──────────▼──────────┐
-               │     archive.py      │  On each node: check outputs, remove large
-               │ (completed, or      │  intermediates, rsync to lda10g
-               │  failed-v/failed-a) │
+               │     archive.py      │  On each node: check outputs, build the
+               │ (completed, or      │  review page, remove large intermediates,
+               │  failed-v/failed-a) │  rsync to lda10g
                └──────────┬──────────┘
                           │
                ┌──────────▼──────────┐
@@ -62,7 +62,46 @@ This is deliberate. Raw data that hasn't been cleaned up fills the disk.
 fewer observations when `recent_data` is low on space. So the pipeline can only
 run as fast as people review it, and problems don't get missed. `clean.py`
 starts with a review of everything that needs attention before it offers to
-delete anything.
+delete anything. Look at the [review pages](#review-pages) before running
+it with `--yes`.
+
+## Review Pages
+
+The review checks one thing: that each reduction ran correctly on the right
+data. There are no acceptance criteria for the archive. Before uploading,
+`archive.py` uses `review.py` to write a page for each observation under
+`REVIEW_PATH` (`/home/pulsar/public_html/review/`). It also keeps an index of
+everything waiting for review, with flagged observations first. Each page shows:
+
+- the prepfold timing-fold plot for every tuning and for the combined data (is the pulsar there?),
+- S/N of the timing, unmasked, and search folds (from the `.bestprof` files),
+- the fraction of the data flagged by rfifind (from the `.mask` files),
+- ephemeris drift: the search fold's best period minus the timing fold's,
+  in units of its uncertainty, and the search DM minus the catalog DM,
+- the source, position, and raw data file named in each DSPSR `.hdr` file.
+
+Flags (no detection below 3σ, more than 40% flagged, wrong source or raw
+file, position more than 60" from the catalog) only sort and highlight. They
+aren't rules. The search-fold period uncertainties appear to be
+underestimated, so treat ΔP as something to watch over time, not a test.
+`clean.py` shows each observation's flags, and removes its review page when
+it deletes the raw data.
+
+The pages are static HTML, meant to be served by the web server on the head
+node from `~pulsar/public_html`. Use SSH port forwarding to view them in a
+local browser, for example:
+
+```
+ssh -L 8080:localhost:80 <head node>
+# then open http://localhost:8080/~pulsar/review/
+```
+
+`review.py` also works on any reduced directory, including one downloaded
+from the archive, which is handy for learning what normal looks like:
+
+```
+python3 review.py -o /tmp/review summarize <dir> --psr B0329+54 --mjd 60703
+```
 
 ## Cron Schedule
 
@@ -200,8 +239,10 @@ Runs on each node and handles the `reduced` jobs on that node.
 
 2. Deletes the large search-mode FITS files. A directory still over 110 GB is
    marked `failed-v`.
-3. `rsync`s `<MJD>/` to `lda10g.alliance.unm.edu:/FileStore/PulsarArchive/<PSR>/`.
-4. Removes the local job directory and marks the job `completed`. The raw data
+3. Writes the [review page](#review-pages). A problem here is reported but
+   doesn't stop archiving.
+4. `rsync`s `<MJD>/` to `lda10g.alliance.unm.edu:/FileStore/PulsarArchive/<PSR>/`.
+5. Removes the local job directory and marks the job `completed`. The raw data
    stays until `clean.py` is run.
 
 ### clean.py (by hand)
@@ -337,6 +378,7 @@ Everything is set in `common.py`:
 | `RDQ_PATH` | Pending `rmrd` deletions |
 | `PAUSED_PIDS_PATH`, `CORRELATOR_FLAG_PATHS` | Files used by `regulatejob.py` for cluster sharing |
 | `ARCHIVE_HOST`, `ARCHIVE_PATH` | Where products are archived |
+| `REVIEW_PATH` | Where review pages are written |
 | `NODES` | Processing nodes, their working directories, and `make -j`/`-l` settings |
 | `LARGE_PULSARS`, `LARGE_NODES` | Pulsars that need the bigger nodes |
 | `MAX_SIZE_DIFF`, `MAX_JOB_SIZE`, `MIN_FILE_AGE` | Thresholds described above |
@@ -366,6 +408,8 @@ Other paths are hard-coded in the scripts themselves:
       `create_ignore_chan.py` prints the channel count on a line before the
       channel ranges, and that whole output becomes the file.
 - [ ] Define an OpScreen slot and fill in `OPSCREEN_SITE`/`OPSCREEN_SUBSYSTEM`.
+- [ ] Serve `~pulsar/public_html` from the head node's web server (Apache
+      `mod_userdir`, and `/home/pulsar` readable by the server).
 
 ## Changes From the Old Pipeline
 
