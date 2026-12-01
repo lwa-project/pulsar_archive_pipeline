@@ -1,6 +1,5 @@
 #!/usr/bin/env python
 from __future__ import print_function
-from builtins import str, zip
 from optparse import OptionParser
 import bisect, os, sys, glob
 import numpy as np
@@ -656,7 +655,7 @@ def main():
                        info.telescope)
         ppgplot.pgmtxt('T', -2.4, 0.33, 0.0, 'DEC (J2000):')
         ppgplot.pgmtxt('T', -2.4, 0.5, 0.0, info.DEC)
-        ppgplot.pgmtxt('T', -2.4, 0.73, 0.0, 'Sampling time: %.2f \gms'%\
+        ppgplot.pgmtxt('T', -2.4, 0.73, 0.0, 'Sampling time: %.2f \\gms'%\
                        (orig_dt*1e6))
         # third row
         if info.instrument.find("pigot") >= 0:

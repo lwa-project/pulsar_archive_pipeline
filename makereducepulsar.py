@@ -1,4 +1,4 @@
-#!/usr/bin/python
+#!/usr/bin/env python3
 
 import subprocess,sys,socket,os
 from lsl.reader.ldp import DRXFile
@@ -41,7 +41,8 @@ if len(result) != 1:
         print("%s has multiple entries in LWAPulsar DB" % psrname)
     sys.exit(1)
     
-pars = result[0]
+# Some columns are stored as integers and others as text; normalize to text
+pars = [str(p) for p in result[0]]
 dm = pars[1]
 writepsrnchan = pars[2]
 ra = pars[3]
@@ -97,7 +98,7 @@ for drxfile in drxfiles:
     idf.close()
     
 intermediates = ".INTERMEDIATE:"
-make = "make:\n\tpython " + ' '.join(sys.argv[:]) + " > Make.psr\n\n"
+make = "make:\n\tpython3 " + ' '.join(sys.argv[:]) + " > Make.psr\n\n"
 ars = "ar:"
 fits = "fits:"
 subs = "subs:"
@@ -168,7 +169,7 @@ for drxfile,beam,drxfreq in zip(drxfiles,drxbeams,drxfreqs):
         arfilename = "%d_%s_%sMHz%s" % (mjd,psrname,drxfreq[0],scannum)
     arrules = arrules + "%s.ar: %s_b%dt1.dat %s_%s.hdr\n" % (arfilename,os.path.basename(drxfile),beam,psrname,drxfreq[0])
     arrules = arrules + "\tdspsr -F%s:D -b%s -E %s/%s.par -L%s -A -O %s -a PSRFITS -minram=6144 -cuda 2 %s_%s.hdr > dspsr_%sMHz.out ; if [ $$? -ne 0 ] ; then \\\n" % (dspsrchans,dspsrbins,TZPAR_PATH,psrname,dspsrT,arfilename,psrname,drxfreq[0],drxfreq[0])
-    arrules = arrules + "\tdspsr -F%s:D -b%s -E %s/%s.par -L%s -A -O %s -a PSRFITS -minram=6144 -cuda 1 %s_%spsr_%sMHz.out ; if [ $$? -ne 0 ] ; then \\\n" % (dspsrchans,dspsrbins,TZPAR_PATH,psrname,dspsrT,arfilename,psrname,drxfreq[0],drxfreq[0])
+    arrules = arrules + "\tdspsr -F%s:D -b%s -E %s/%s.par -L%s -A -O %s -a PSRFITS -minram=6144 -cuda 1 %s_%s.hdr > dspsr_%sMHz.out ; if [ $$? -ne 0 ] ; then \\\n" % (dspsrchans,dspsrbins,TZPAR_PATH,psrname,dspsrT,arfilename,psrname,drxfreq[0],drxfreq[0])
     arrules = arrules + "\tdspsr -F%s:D -b%s -E %s/%s.par -L%s -A -O %s -a PSRFITS -minram=6144 -cuda 0 %s_%s.hdr > dspsr_%sMHz.out ; if [ $$? -ne 0 ] ; then \\\n" % (dspsrchans,dspsrbins,TZPAR_PATH,psrname,dspsrT,arfilename,psrname,drxfreq[0],drxfreq[0])
     arrules = arrules + "\tdspsr -F%s:D -b%s -E %s/%s.par -L%s -A -O %s -a PSRFITS -minram=6144 -t1 %s_%s.hdr > dspsr_%sMHz.out ; if [ $$? -ne 0 ] ; then \\\n" % (dspsrchans,dspsrbins,TZPAR_PATH,psrname,dspsrT,arfilename,psrname,drxfreq[0],drxfreq[0])
     arrules = arrules + "\tdspsr -F%s:D -b%s -E %s/%s.par -L%s -A -O %s -a PSRFITS -minram=13312 -t1 %s_%s.hdr > dspsr_%sMHz.out ; fi ; fi ; fi; fi \n" % (dspsrchans,dspsrbins,TZPAR_PATH,psrname,dspsrT,arfilename,psrname,drxfreq[0],drxfreq[0])
@@ -201,10 +202,10 @@ for drxfile,beam,drxfreq in zip(drxfiles,drxbeams,drxfreqs):
         else:
             arfilename = "%d_%s_%sMHz%s_SP" % (mjd,psrname,drxfreq[0],scannum)
             prevarfilename = "%d_%s_%sMHz%s" % (mjd,psrname,drxfreq[0],scannum)
-        if dspsrchans > 1024:
-            spdspsrchans = 1024
-        else:
-            spdspsrchans = dspsrchans
+        # Under Python 2 the old `dspsrchans > 1024` test compared text to a
+        # number and was always true, so single-pulse archives have always
+        # used 1024 channels.  Keep that for consistency with the archive.
+        spdspsrchans = 1024
         arrules = arrules + "%s.ar: %s_b%dt1.dat %s_%s.hdr %s.ar\n" % (arfilename,os.path.basename(drxfile),beam,psrname,drxfreq[0],prevarfilename)
         arrules = arrules + "\tdspsr -F%s:D -b%s -E %s/%s.par -turns 1 -nsub 100 -O %s -a PSRFITS -minram=6144 -cuda 2 %s_%s.hdr > dspsr_singlepulse_%sMHz.out ; if [ $$? -ne 0 ] ; then \\\n" % (spdspsrchans,"1024",TZPAR_PATH,psrname,arfilename,psrname,drxfreq[0],drxfreq[0])
         arrules = arrules + "\tdspsr -F%s:D -b%s -E %s/%s.par -turns 1 -nsub 100 -O %s -a PSRFITS -minram=6144 -cuda 1 %s_%s.hdr > dspsr_singlepulse_%sMHz.out ; if [ $$? -ne 0 ] ; then \\\n" % (spdspsrchans,"1024",TZPAR_PATH,psrname,arfilename,psrname,drxfreq[0],drxfreq[0])
@@ -277,7 +278,7 @@ for drxfile,beam,drxfreq in zip(drxfiles,drxbeams,drxfreqs):
     weights = weights + " drx_%d_%s_b%dt1%s_rfifind.weights" % (mjd,psrname,beam,scannum)
     weights = weights + " drx_%d_%s_b%dt2%s_rfifind.weights" % (mjd,psrname,beam,scannum)
     drxdats = drxdats + "%%_b%dt1.dat %%_b%dt2.dat: %s/%%\n\t-/usr/local/extensions/Pulsar/drx2drxi.py $^ > drx2drxi_%d.out\n" % (beam,beam,os.path.dirname(drxfile),drx2drxi_num)
-    drxdats = drxdats + "\tpython /home/pulsar/bin/check_drx2drxi_result.py drx2drxi_%d.out\n\n" % drx2drxi_num
+    drxdats = drxdats + "\tpython3 %s/check_drx2drxi_result.py drx2drxi_%d.out\n\n" % (SCRIPT_PATH, drx2drxi_num)
     drx2drxi_num = drx2drxi_num + 1
 
 if combine == "1":
@@ -287,7 +288,7 @@ if combine == "1":
     fitsstamp = fitsstamp + "\t@rm -f fits.temp\n"
     fitsstamp = fitsstamp + "\t@touch fits.temp\n"
     fitsstamp = fitsstamp + "\t-/usr/local/extensions/Pulsar/writePsrfits2DMulti.py --source=%s --ra=%s --dec=%s --nchan=%s --nsblk=%s --yes %s $^ > writepsrfits.out\n" % (psrname,ra,dec,writepsrnchan,writepsrnsblk,dm)
-    fitsstamp = fitsstamp + "\tpython /home/pulsar/bin/check_writepsrfits_result.py writepsrfits.out\n"
+    fitsstamp = fitsstamp + "\tpython3 %s/check_writepsrfits_result.py writepsrfits.out\n" % SCRIPT_PATH
     fitsstamp = fitsstamp + "\t@mv -f fits.temp $@\n\n"
 
     for i,beam in enumerate(drxbeams):
@@ -333,7 +334,7 @@ else:
     fitsstamp = fitsstamp + "\t@rm -f fits.temp\n"
     fitsstamp = fitsstamp + "\t@touch fits.temp\n"
     fitsstamp = fitsstamp + "\t-/usr/local/extensions/Pulsar/writePsrfits2D.py --source=%s --ra=%s --dec=%s --nchan=%s --nsblk=%s %s $^ > writepsrfits.out\n" % (psrname,ra,dec,writepsrnchan,writepsrnsblk,dm)
-    fitsstamp = fitsstamp + "\tpython /home/pulsar/bin/check_writepsrfits_result.py writepsrfits.out\n"
+    fitsstamp = fitsstamp + "\tpython3 %s/check_writepsrfits_result.py writepsrfits.out\n" % SCRIPT_PATH
     fitsstamp = fitsstamp + "\t@mv -f fits.temp $@\n\n"
     for i,beam in enumerate(drxbeams):
         if i == len(drxbeams)-1:
@@ -357,7 +358,7 @@ else:
         fitsstamp = fitsstamp + "\tmv $< $@" 
 
 rfirules = rfirules + "%.ignorechan: %_0001.fits\n"
-rfirules = rfirules + "\tpython %s/create_ignore_chan.py $< > $*.ignorechan\n\n" % SCRIPT_PATH
+rfirules = rfirules + "\tpython3 %s/create_ignore_chan.py $< > $*.ignorechan\n\n" % SCRIPT_PATH
 
 rfirules = rfirules + "%_rfifind.mask: %_0001.fits %.ignorechan\n"
 rfirules = rfirules + "\trfifind -time 30 -o $* $< -ignorechan $*.ignorechan > $*_rfifind.out\n\n"
@@ -440,7 +441,7 @@ if searchsinglepulse == "1":
     for trialdm in np.arange(startdm,enddm,dmstep):
         sprules = sprules + "%%_DM%0.3f_singlepulse: %%_0001.fits %%_rfifind.mask %%.ignorechan\n" % (trialdm)
         sprules = sprules + "\tmkdir $*_DM%0.3f_singlepulse\n" % (trialdm)
-        sprules = sprules + "\tpython %s/get_mask_percentage.py $*_rfifind.mask ; if [ $$? -ne 0 ] ; then \\\n" % SCRIPT_PATH
+        sprules = sprules + "\tpython3 %s/get_mask_percentage.py $*_rfifind.mask ; if [ $$? -ne 0 ] ; then \\\n" % SCRIPT_PATH
         sprules = sprules + "\tprepsubband -lodm %0.3f -numdms 100 -dmstep 0.001 -dmprec 3 -ignorechan $*.ignorechan -nsub 256 -o $*_DM%0.3f_singlepulse/$* $*_0001.fits ; else \\\n" % (trialdm,trialdm)
         sprules = sprules + "\tprepsubband -lodm %0.3f -numdms 100 -dmstep 0.001 -dmprec 3 -ignorechan $*.ignorechan -nsub 256 -o $*_DM%0.3f_singlepulse/$* $*_0001.fits -mask $*_rfifind.mask ; fi\n" % (trialdm,trialdm)
         sprules = sprules + "\tpython3 %s/single_pulse_search.py -m 1 -b -p -g $*_DM%0.3f_singlepulse/*.dat\n" % (SCRIPT_PATH, trialdm)
@@ -450,7 +451,7 @@ if searchscatteredpulse == "1":
     enddm=float(dm)+5.00
     dmstep=1.0
     sprules = sprules + "%_scatteredsearch.ps: %_scattersearch\n"
-    sprules = sprules + "\tpython %s/crab_plot.py $*_scattersearch/*.scatteredsearch\n" % SCRIPT_PATH
+    sprules = sprules + "\tpython3 %s/crab_plot.py $*_scattersearch/*.scatteredsearch\n" % SCRIPT_PATH
     sprules = sprules + "\t mv $*_scattersearch/$@ .\n\n"
     sprules = sprules + "%_scattersearch.tgz: %_scattersearch %_scatteredsearch.ps\n"
     sprules = sprules + "\ttar -czf $@ $<\n"
@@ -469,7 +470,7 @@ if searchscatteredpulse == "1":
         sprules = sprules + "\tmkdir $*_DM%0.2f_scattersearch\n" % (trialdm)
         sprules = sprules + "\tprepsubband -lodm %0.2f -numdms 100 -dmstep 0.01 -nsub 512 -ignorechan $*.ignorechan -o $*_DM%0.2f_scattersearch/$* $*_0001.fits -mask $*_rfifind.mask\n" % (trialdm,trialdm)
         sprules = sprules + "\tfor file in `ls $*_DM%0.2f_scattersearch/*.dat` ; \\\n" % trialdm
-        sprules = sprules + "\t\tdo python %s/crab_search.py $$file ; done\n" % SCRIPT_PATH
+        sprules = sprules + "\t\tdo python3 %s/crab_search.py $$file ; done\n" % SCRIPT_PATH
         sprules = sprules + "\trm $*_DM%0.2f_scattersearch/*.dat\n\n" % trialdm
 
 
