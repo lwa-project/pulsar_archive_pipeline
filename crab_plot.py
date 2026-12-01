@@ -9,7 +9,11 @@ from presto.psr_utils import coord_to_string
 from optparse import OptionParser
 from presto.Pgplot import *
 
-class candidate:
+# This is for Python 2/3 compatibility
+def mycmp(a, b):
+    return ((a > b) - (a < b))
+
+class candidate(object):
     def __init__(self, DM, sigma, time, bin, downfact,beta):
         self.DM = DM
         self.sigma = sigma
@@ -20,13 +24,25 @@ class candidate:
     def __str__(self):
         return "%7.2f %7.2f %13.6f %10d     %3d %0.2f\n"%\
                (self.DM, self.sigma, self.time, self.bin, self.downfact, self.beta)
+    def __eq__(self, other):
+        return (self.bin == other.bin)
+    def __ne__(self, other):
+        return (self.bin != other.bin)
+    def __lt__(self, other):
+        return (self.bin < other.bin)
+    def __le__(self, other):
+        return (self.bin <= other.bin)
+    def __gt__(self, other):
+        return (self.bin > other.bin)
+    def __ge__(self, other):
+        return (self.bin >= other.bin)
     def __cmp__(self, other):
-	# Sort by time (i.e. bin) by default)
-        return cmp(self.bin, other.bin)
+        # Sort by time (i.e. bin) by default)
+        return mycmp(self.bin, other.bin)
 
 def cmp_sigma(self, other):
     #Comparison function to sort candidates by significance
-    retval = -cmp(self.sigma, other.sigma)
+    retval = -mycmp(self.sigma, other.sigma)
     return retval
 
 def fft_convolve(fftd_data, fftd_kern, lo, hi):
@@ -52,12 +68,12 @@ def make_fftd_kerns(downfacts, fftlen):
         # These offsets produce kernels that give results
         # equal to scipy.signal.convolve
         if downfact % 2:  # Odd number
-            kern[:downfact/2+1] += 1.0
-            kern[-(downfact/2):] += 1.0
+            kern[:downfact//2+1] += 1.0
+            kern[-(downfact//2):] += 1.0
         else:             # Even number
-            kern[:downfact/2+1] += 1.0
+            kern[:downfact//2+1] += 1.0
             if (downfact > 2):
-                kern[-(downfact/2-1):] += 1.0
+                kern[-(downfact//2-1):] += 1.0
         # The following normalization preserves the
         # RMS=1 characteristic of the data
         fftd_kerns.append(rfft(kern / Num.sqrt(downfact), -1))
@@ -74,7 +90,7 @@ def prune_related1(hibins, hivals, downfact):
         xbin, xsigma = hibins[ii], hivals[ii]
         for jj in range(ii+1, len(hibins)):
             ybin, ysigma = hibins[jj], hivals[jj]
-            if (abs(ybin-xbin) > downfact/2):
+            if (abs(ybin-xbin) > downfact//2):
                 break
             else:
                 if jj in toremove:
@@ -103,12 +119,12 @@ def prune_related2(dm_candlist, downfacts):
         for jj in range(ii+1, len(dm_candlist)):
             yy = dm_candlist[jj]
             ybin, ysigma = yy.bin, yy.sigma
-            if (abs(ybin-xbin) > max(downfacts)/2):
+            if (abs(ybin-xbin) > max(downfacts)//2):
                 break
             else:
                 if jj in toremove:
                     continue
-                prox = max([xx.downfact/2, yy.downfact/2, 1])
+                prox = max([xx.downfact//2, yy.downfact//2, 1])
                 if (abs(ybin-xbin) <= prox):
                     if (xsigma > ysigma):
                         toremove.add(jj)
@@ -127,8 +143,8 @@ def prune_border_cases(dm_candlist, offregions):
     toremove = set()
     for ii in range(len(dm_candlist))[::-1]:
         cand = dm_candlist[ii]
-        loside = cand.bin-cand.downfact/2
-        hiside = cand.bin+cand.downfact/2
+        loside = cand.bin-cand.downfact//2
+        hiside = cand.bin+cand.downfact//2
         if hiside < offregions[0][0]: break
         for off, on in offregions:
             if (hiside > off and loside < on):
@@ -245,8 +261,8 @@ def main():
     fftlen = 8192     # Should be a power-of-two for best speed
     chunklen = 8000   # Must be at least max_downfact less than fftlen
     detrendlen = 1000 # length of a linear piecewise chunk of data for detrending
-    blocks_per_chunk = chunklen / detrendlen
-    overlap = (fftlen - chunklen)/2
+    blocks_per_chunk = chunklen // detrendlen
+    overlap = (fftlen - chunklen)//2
     worklen = chunklen + 2*overlap  # currently it is fftlen...
 
     max_downfact = 30
@@ -297,18 +313,18 @@ def main():
                 if useffts:
                     fftd_kerns = make_fftd_kerns(downfacts, fftlen)
             if info.breaks:
-                offregions = zip([x[1] for x in info.onoff[:-1]],
-                                 [x[0] for x in info.onoff[1:]])
+                offregions = list(zip([x[1] for x in info.onoff[:-1]],
+                                      [x[0] for x in info.onoff[1:]]))
             outfile = open(filenmbase+'.scatteredsearch', mode='w')
 
             # Compute the file length in detrendlens
-            roundN = N/detrendlen * detrendlen
-            numchunks = roundN / chunklen
+            roundN = N//detrendlen * detrendlen
+            numchunks = roundN // chunklen
             # Read in the file
             print('Reading "%s"...'%filenm)
             timeseries = Num.fromfile(filenm, dtype=Num.float32, count=roundN)
             # Split the timeseries into chunks for detrending
-            numblocks = roundN/detrendlen
+            numblocks = roundN//detrendlen
             timeseries.shape = (numblocks, detrendlen)
             stds = Num.zeros(numblocks, dtype=Num.float64)
             # de-trend the data one chunk at a time
@@ -317,7 +333,7 @@ def main():
                 if opts.fast:  # use median removal instead of detrending (2x speedup)
                     tmpchunk = chunk.copy()
                     tmpchunk.sort()
-                    med = tmpchunk[detrendlen/2]
+                    med = tmpchunk[detrendlen//2]
                     chunk -= med
                     tmpchunk -= med
                 else:
@@ -331,7 +347,7 @@ def main():
                 # of random gaussian deviates, the measured stdev is ~0.871
                 # of the true stdev.  Thus the 1.0/0.871=1.148 correction below.
                 # The following is roughly .std() since we already removed the median
-                stds[ii] = Num.sqrt((tmpchunk[detrendlen/40:-detrendlen/40]**2.0).sum() /
+                stds[ii] = Num.sqrt((tmpchunk[detrendlen//40:-detrendlen//40]**2.0).sum() /
                                     (0.95*detrendlen))
             stds *= 1.148
             # sort the standard deviations and separate those with
@@ -340,12 +356,12 @@ def main():
             sort_stds.sort()
             # identify the differences with the larges values (this
             # will split off the chunks with very low and very high stds
-            locut = (sort_stds[1:numblocks/2+1] -
-                     sort_stds[:numblocks/2]).argmax() + 1
-            hicut = (sort_stds[numblocks/2+1:] -
-                     sort_stds[numblocks/2:-1]).argmax() + numblocks/2 - 2
-            std_stds = scipy.std(sort_stds[locut:hicut])
-            median_stds = sort_stds[(locut+hicut)/2]
+            locut = (sort_stds[1:numblocks//2+1] -
+                     sort_stds[:numblocks//2]).argmax() + 1
+            hicut = (sort_stds[numblocks//2+1:] -
+                     sort_stds[numblocks//2:-1]).argmax() + numblocks//2 - 2
+            std_stds = Num.std(sort_stds[locut:hicut])
+            median_stds = sort_stds[(locut+hicut)//2]
             lo_std = median_stds - 4.0 * std_stds
             hi_std = median_stds + 4.0 * std_stds
             # Determine a list of "bad" chunks.  We will not search these.
@@ -405,7 +421,7 @@ def main():
                     hibins = Num.flatnonzero(goodchunk>opts.threshold)
                     hivals = goodchunk[hibins]
                     hibins += chunknum * chunklen
-                    hiblocks = hibins/detrendlen
+                    hiblocks = hibins//detrendlen
                     # Add the candidates (which are sorted by bin)
                     for bin, val, block in zip(hibins, hivals, hiblocks):
                         if block not in bad_blocks:
@@ -431,11 +447,11 @@ def main():
                         hibins = Num.flatnonzero(goodchunk>opts.threshold)
                         hivals = goodchunk[hibins]
                         hibins += chunknum * chunklen
-                        hiblocks = hibins/detrendlen
+                        hiblocks = hibins//detrendlen
                         hibins = hibins.tolist()
                         hivals = hivals.tolist()
                         # Now walk through the new candidates and remove those
-                        # that are not the highest but are within downfact/2
+                        # that are not the highest but are within downfact//2
                         # bins of a higher signal pulse
                         hibins, hivals = prune_related1(hibins, hivals, downfact)
                         # Insert the new candidates into the candlist, but
@@ -588,7 +604,7 @@ def main():
                        info.telescope)
         ppgplot.pgmtxt('T', -2.4, 0.33, 0.0, 'DEC (J2000):')
         ppgplot.pgmtxt('T', -2.4, 0.5, 0.0, info.DEC)
-        ppgplot.pgmtxt('T', -2.4, 0.73, 0.0, 'Sampling time: %.2f \gms'%\
+        ppgplot.pgmtxt('T', -2.4, 0.73, 0.0, 'Sampling time: %.2f \\gms'%\
                        (orig_dt*1e6))
         # third row
         if info.instrument.find("pigot") >= 0:
