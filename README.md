@@ -7,11 +7,9 @@ results to the [LWA Pulsar Archive](https://lda10g.alliance.unm.edu/PulsarArchiv
 For the software environment needed to run it, see the LWA Software Library
 [pulsar extension](https://github.com/lwa-project/pulsar).
 
-> **Status (late 2026):** the pipeline is not running right now. Several scripts
-> still need Python 2 and there are known bugs (see [Known Issues](#known-issues)).
-> This README describes how the pipeline worked when it last ran. It was
-> reconstructed from the code, so treat anything marked *(inferred)* as a best
-> guess and correct it when you learn otherwise.
+> **Status (late 2026):** the pipeline has just been reorganized into cron-driven
+> stage scripts and ported to Python 3. It has not yet been run on the cluster.
+> See [Before First Use](#before-first-use).
 
 ## Where This Fits
 
@@ -23,113 +21,144 @@ Getting a pulsar observation into the archive involves three pieces:
 | Reduction | **this repository** | Turns the raw DRX recordings into folded profiles, archives, and search products, then uploads them |
 | Cluster sharing | [eLWA_job_manager](https://github.com/lwa-project/eLWA_job_manager) (`pulsar_processing/regulatejob.py`) | Pauses pulsar reduction while the cluster is busy with eLWA correlation |
 
-Nothing reports back from reduction to scheduling yet. `pulsar_monitoring`
-advances a pulsar's "last observed" date when the observation is *scheduled*,
-so an observation that fails is not retried until the pulsar's next regular
-cadence comes around.
+The layout follows eLWA_job_manager: each stage is a separate script run by
+`cron`, and they communicate through a single job table.
 
-## Pipeline Overview
+## Pipeline Stages
 
 ```
   Raw DRX data arrives in /data/network/recent_data/pulsar/LK018/<PSR>/
                           │
-               ┌──────────▼───────────────┐
-               │  startpulsarprocess.py   │  Pick the oldest eligible observation,
-               │ (status: processing)     │  record it in PulsarProcessing.db,
-               └──────────┬───────────────┘  create <PSR>/<MJD>/
+               ┌──────────▼──────────┐
+               │    discover.py      │  Find new observations, check the raw data
+               │  (queued / hold /   │
+               │   failed-obs)       │
+               └──────────┬──────────┘
                           │
-               ┌──────────▼───────────────┐
-               │  makereducepulsar.py     │  Write a Makefile (Make_<PSR>.psr)
-               └──────────┬───────────────┘  tailored to this pulsar
+               ┌──────────▼──────────┐
+               │     reduce.py       │  On each node: write the Makefile with
+               │ (reducing → reduced │  makereducepulsar.py, run make in the
+               │   or failed-r)      │  background, record how it ended
+               └──────────┬──────────┘
                           │
-               ┌──────────▼───────────────┐
-               │  make -j (background)    │  drx2drxi → PSRFITS → rfifind → prepfold
-               │                          │  → psrfits_subband → prepdata → dspsr
-               └──────────┬───────────────┘  (→ single-pulse searches)
+               ┌──────────▼──────────┐
+               │     archive.py      │  On each node: check outputs, remove large
+               │ (completed, or      │  intermediates, rsync to lda10g
+               │  failed-v/failed-a) │
+               └──────────┬──────────┘
                           │
-               ┌──────────▼────────────────────┐
-               │ check_and_upload_results.py   │  Check outputs, delete large intermediates,
-               │ (status: copied / waiting)    │  rsync to lda10g, optionally start next job
-               └──────────┬────────────────────┘
-                          │
-               ┌──────────▼───────────────┐
-               │ remove_completed_files2  │  Queue the raw data for deletion
-               │ (status: scheduled)      │  with rmrd. This cannot be undone.
-               └──────────────────────────┘
+               ┌──────────▼──────────┐
+               │      clean.py       │  BY HAND: review problems, then queue
+               │ (cleaned/discarded) │  archived raw data for deletion
+               └─────────────────────┘
+
+  report.py runs independently and reports status (eventually to OpScreen).
 ```
 
-## How It Was Operated
+### Why clean.py is run by hand
 
-Apart from one cron job, every step was run **by hand** as the `pulsar` user.
+This is deliberate. Raw data that hasn't been cleaned up fills the disk.
+`reduce.py` won't start a job that doesn't fit, and pulsar_monitoring schedules
+fewer observations when `recent_data` is low on space. So the pipeline can only
+run as fast as people review it, and problems don't get missed. `clean.py`
+starts with a review of everything that needs attention before it offers to
+delete anything.
 
-### Cron
+## Cron Schedule
 
-The `pulsar` user's crontab only runs `regulatejob.py` from the
-eLWA_job_manager repository. When a correlator flag file
-(`/home/eLWA/correlatorN` or `/home/jdowell/correlatorN`, where `N` matches the
-node's `lwaucfN` hostname) exists, it sends `SIGSTOP` to the `pulsar` user's
-reduction processes and records their PIDs in `/home/pulsar/<host>_pausedpids`.
-When the flag file goes away, it resumes them with `SIGCONT`.
+Suggested crontab for the `pulsar` user. `reduce.py` and `archive.py` go on
+**every** processing node, and the rest on **one** node:
 
-**A paused job looks exactly like a hung job.** Check for
-`/home/pulsar/<host>_pausedpids` before deciding something is stuck.
+```crontab
+# every processing node (lwaucf1, 2, 3, 6)
+*/10 * * * * python3 /home/pulsar/bin/reduce.py  >> /home/pulsar/logs/reduce-$(hostname).out 2>&1
+5,35 * * * * python3 /home/pulsar/bin/archive.py >> /home/pulsar/logs/archive-$(hostname).out 2>&1
 
-`check_and_upload_results.py` also adds and removes a temporary cron job that
-runs `psr_directory_size.py` every 10 minutes for the observation being
-processed. That script records the largest size the working directory has
-reached in `<workdir>/<PSR>.txt`.
+# one node only
+0    * * * * python3 /home/pulsar/bin/discover.py >> /home/pulsar/logs/discover.out 2>&1
+# */10 * * * * python3 /home/pulsar/bin/report.py -u   # once OpScreen has a pulsar slot
+```
 
-### Manual workflow *(inferred)*
+`regulatejob.py` keeps its own entry, as documented in eLWA_job_manager.
 
-1. **Start a job.** On a processing node, as `pulsar`, `cd` into a working
-   directory on local disk and run
-   ```
-   python /home/pulsar/bin/startpulsarprocess.py
-   ```
-   Each node/directory pair handles one observation at a time. If one is already
-   running there, the script says so and exits.
-2. **Watch it.** Progress goes to `<PSR>/<MJD>/reducepulsar.out`, and each step
-   writes its own `*.out` file in the same directory (see
-   [Working Directory Layout](#working-directory-layout)).
-3. **Check and upload.** When `make` has finished, from inside `<PSR>/<MJD>/`:
-   ```
-   python /home/pulsar/bin/check_and_upload_results.py 1
-   ```
-   The argument `1` means "start the next observation afterwards". Use `0` to
-   stop after this one.
-4. **Clean up raw data** now and then, after confirming uploads landed in the
-   archive:
-   ```
-   python /home/pulsar/bin/remove_completed_files2.py
-   ```
+Every cron script exits right away if another copy of itself is already
+running, so overlapping runs are safe. They also work fine when run by hand.
 
-### Recovery tools
+## Day-to-Day Operation
 
-| Script | Purpose |
-|--------|---------|
-| `remove_from_processing_db.py` | Run from a working directory; interactively removes that node/directory's `processing` entries (e.g. after a crash) |
-| `add_pulsar_to_db.py <psr> <file1> <file2> <node> <dir>` | Register a run that was started by hand, so the rest of the pipeline knows about it |
+```
+python3 report.py                 # what's running, queued, failed, and what it means
+python3 clean.py                  # review problems + list raw data ready for deletion
+python3 clean.py --yes            # ...and queue that raw data for deletion
+python3 update_status.py queued 42 -r "fixed the par file"   # requeue job 42
+```
+
+When a job fails, start with `report.py`, which gives the reason. Then look in
+the job's working directory on the node it ran on (see
+[Working Directory Layout](#working-directory-layout)).
+
+| Status | Meaning | Usual fix |
+|--------|---------|-----------|
+| `hold` | Configuration is missing (pulsar not in `LWAPulsarsList.db`, no `.par` or `.hdr`), or set aside by hand | Add the missing configuration, then `update_status.py queued <id>` |
+| `failed-obs` | The raw data is unusable (beam files empty or very different in size) | Nothing to reduce. pulsar_monitoring should re-observe. Delete the raw data with `clean.py --include-failed-obs` once someone has looked |
+| `failed-r` | `make` failed. The reason names the failed target | Read that step's `*.out`, fix the problem, remove the job directory, then `update_status.py queued <id>` |
+| `failed-v` | Outputs are missing or the directory is too big | Inspect the directory. Requeue, or fix and `update_status.py reduced <id>` |
+| `failed-a` | `rsync` to the archive failed (see `archive.err`) | Once the archive is reachable, `update_status.py reduced <id>` |
+
+A reduction that seems stuck may just be paused for correlation.
+`report.py` shows this per node, and the paused PIDs are listed in
+`/home/pulsar/<host>_pausedpids`.
+
+## Feedback to pulsar_monitoring
+
+Each job in `report.py --json` (and in the OpScreen upload) carries a
+`verdict` that pulsar_monitoring can act on without knowing the details of
+this pipeline:
+
+| Verdict | Statuses | Meaning for scheduling |
+|---------|----------|------------------------|
+| `ok` | `completed`, `cleaned` | The observation is in the archive |
+| `pending` | `queued`, `reducing`, `reduced`, `hold` | Not decided yet |
+| `requeue` | `failed-obs`, `discarded` | The observation needs to be repeated |
+| `rereduce` | `failed-r`, `failed-v`, `failed-a` | The data is fine; the problem is on the reduction side, so don't re-observe |
+
+pulsar_monitoring doesn't read these yet. Today it advances a pulsar's "last
+observed" date when the observation is *scheduled*, so a failed observation
+waits a full cadence period before it's tried again. An observation that never
+produced any data won't appear here at all. The scheduler will have to treat
+"scheduled, but no job after a grace period" as a failure too.
 
 ## Script Details
 
-### startpulsarprocess.py
+### discover.py
 
-Looks through `DATA_PATH/[BJ]*` for raw files named `06*_<id>`, oldest pulsar
-directory first. A two-beam observation is a pair of files with consecutive
-`<id>` values. An observation is skipped if:
+Scans `DATA_PATH/[BJ]*` for raw files named `06<MJD>_<id>`. The two beams of an
+observation are files with consecutive `<id>` values. Files that are queued for
+deletion, unreadable, or modified in the last 30 minutes (still being written)
+are skipped. Each new observation is added as:
 
-- the pulsar is listed in `database/PulsarProcessing.skip`,
-- the node isn't `lwaucf1`–`lwaucf3` and the pulsar is `J0034-0534` or
-  `J0459-0210` (these need the bigger nodes),
-- a file is already queued for deletion in the recent-data queue (`RDQ_PATH`),
-- the two beam files differ in size by more than 0.24%,
-- there isn't enough free disk space, or
-- the files are not yet readable (still being written).
+- `queued`/`combined`: two beam files of about the same size,
+- `queued`/`single`: only one beam file, or one of the two is empty (the reason says which),
+- `failed-obs`: the beam files differ by more than 0.24% in size, or are all empty,
+- `hold`: the pulsar is missing from `LWAPulsarsList.db`, `tzpar/`, or `tzpar/hdr/`.
 
-If one beam file is missing or empty, the observation is processed as a single
-beam (a `singlebeam` marker file is created). Otherwise both beams are combined.
-The script writes the Makefile with `makereducepulsar.py` and starts
-`make -j6` (big nodes) or `make -j3` in the background.
+Pulsars listed in `database/PulsarProcessing.skip` are ignored.
+
+### reduce.py
+
+Runs on each node in `NODES` (`common.py`).
+
+1. Checks the job running on this node. If `make` has finished, it reads
+   `make.status`: `0` means `reduced`, anything else means `failed-r`, with the
+   failed target taken from `reducepulsar.out`. If `make` has disappeared without
+   writing a status (e.g. the node was restarted), the job is marked `failed-r`.
+2. If the node is idle and not claimed for eLWA correlation, it takes the oldest
+   queued job that fits on disk. `J0034-0534` and `J0459-0210` only run on
+   `lwaucf1`–`3`. It then writes `Make_<PSR>.psr` with `makereducepulsar.py` and
+   starts `make` detached from cron.
+
+It won't reuse an existing job directory. If a retry finds one, the job fails
+and asks for the directory to be checked and removed first.
 
 ### makereducepulsar.py
 
@@ -158,34 +187,50 @@ Many rules retry with different settings when a step fails. For example,
 `prepfold` is re-run with larger `-nsub` values, and `dspsr` falls back from
 GPU 2 → 1 → 0 → CPU.
 
-### check_and_upload_results.py
+### archive.py
 
-`check_and_upload_results.py <start_next 0|1>`, run from inside `<PSR>/<MJD>/`.
+Runs on each node and handles the `reduced` jobs on that node.
 
-1. Checks that the expected outputs exist:
+1. Checks the output counts:
 
    | | `.ar` | `_subs_*.fits` | `.pfd` |
    |---|---|---|---|
    | Single beam | 2 or 4 | 2 | 8 |
    | Combined | 4 or 8 | 5 | 20 |
 
-   Exits with code 1, 2 or 3 if a count is wrong.
-2. Deletes the large search-mode FITS files (everything except `_subs_`).
-3. Refuses to upload if the directory is still over 110 GB (exit code 4).
-4. Removes the `psr_directory_size.py` cron job for this pulsar.
-5. `rsync`s `<MJD>/` to `lda10g.alliance.unm.edu:/FileStore/PulsarArchive/<PSR>/`.
-   On failure it marks the entry `waiting` and exits with code 5.
-6. Deletes the local working directory, marks the entry `copied`, and, if
-   asked, runs `startpulsarprocess.py` and sets up the size-tracking cron job
-   for the new observation.
+2. Deletes the large search-mode FITS files. A directory still over 110 GB is
+   marked `failed-v`.
+3. `rsync`s `<MJD>/` to `lda10g.alliance.unm.edu:/FileStore/PulsarArchive/<PSR>/`.
+4. Removes the local job directory and marks the job `completed`. The raw data
+   stays until `clean.py` is run.
 
-### remove_completed_files.py / remove_completed_files2.py
+### clean.py (by hand)
 
-For every `copied` entry, they queue both raw files for deletion with `rmrd -f`.
-`remove_completed_files2.py` is the newer one: it marks entries `scheduled` and
-clears out the previous run's `scheduled` entries. The older script deletes the
-entries straight away. **Both cause raw data to be deleted, which cannot be
-undone.**
+Prints:
+- everything that needs attention (failures, held jobs, reductions running
+  more than two days),
+- a status summary,
+- the raw data that could be deleted, after checking over SSH that each
+  `completed` job really is in the archive.
+
+Nothing is deleted without `--yes`. With `--yes`, it queues those files with
+`rmrd -f` and marks the jobs `cleaned`. `--include-failed-obs` also deletes the
+raw data of failed observations and marks them `discarded`, which still means
+"re-observe" to the scheduler. `--job` limits it to particular jobs.
+
+### report.py
+
+Shows the state of each node (correlating, paused, current job) and of every
+job that is still in progress, failed, or changed in the last 30 days.
+`--json` prints the same information as JSON. `--upload` posts it to OpScreen
+once `OPSCREEN_SITE`/`OPSCREEN_SUBSYSTEM` are set in `report.py`.
+
+### Utility scripts
+
+| Script | Purpose |
+|--------|---------|
+| `init_database.py` | Create the job database (`database/pipeline.db`) |
+| `update_status.py <status> <id>…` | Change job status by hand: `queued` (reduce again), `reduced` (retry archiving), `hold`, `failed-obs`, `completed` |
 
 ### Helpers called from the Makefile
 
@@ -193,20 +238,22 @@ undone.**
 |--------|---------|
 | `check_drx2drxi_result.py` | Fails the step if `drx2drxi.py` processed less than 99% of the data |
 | `check_writepsrfits_result.py` | Fails the step if `writePsrfits2D` processed less than 99% of the data |
-| `create_ignore_chan.py` | Builds the list of channels for `rfifind`/`prepfold` to ignore (band edges, roll-off) |
-| `get_mask_percentage.py` | Fails if the rfifind mask zaps more than 40% of channels or intervals; used to decide whether single-pulse searches use the mask |
+| `create_ignore_chan.py` | Builds the list of channels for `rfifind`/`prepfold` to ignore (band edges, known RFI) |
+| `get_mask_percentage.py` | Fails if the rfifind mask zaps more than 40% of channels or intervals; the single-pulse search then runs without the mask |
 | `median_6.psh` | `psrsh` median-zap script for single-pulse archives |
-| `rfifind.py`, `single_pulse_search.py` | Local copies of PRESTO scripts |
+| `single_pulse_search.py` | Local copy of PRESTO's single-pulse search |
 | `crab_search.py`, `crab_plot.py` | Scattered (giant) pulse search and plotting |
 
 ## Working Directory Layout
 
 ```
-<workdir>/                          # one per node; tracked as node+dir in the DB
-├── <PSR>.txt                       # peak directory size in MB (psr_directory_size.py)
+<workdir>/                          # NODES[<host>]['workdir'] in common.py
 └── <PSR>/
     └── <MJD>/
         ├── Make_<PSR>.psr          # generated Makefile
+        ├── makefile.err            # errors from makereducepulsar.py
+        ├── make.pid                # PID of the background make
+        ├── make.status             # make's exit status, written when it finishes
         ├── reducepulsar.out        # make output: start here when debugging
         ├── singlebeam              # present only for single-beam runs
         ├── drx2drxi_<n>.out
@@ -215,14 +262,31 @@ undone.**
         ├── *_{timing,search}_{masked,unmasked}.out   # prepfold
         ├── *_subs.out              # psrfits_subband
         ├── dspsr_<freq>MHz.out
+        ├── archive.log / .err      # rsync output
         └── …products listed above…
 ```
 
 ## Databases
 
+### database/pipeline.db: job tracking
+
+Created with `init_database.py`. It lives on the shared `/home` and isn't in
+git. Table `jobs`:
+
+| Column | Description |
+|--------|-------------|
+| `id` | Job ID used by `report.py`, `clean.py` and `update_status.py` |
+| `psr`, `mjd` | Pulsar and observation MJD |
+| `file1`, `file2` | Raw files. For single-beam jobs `file1` is the one reduced, and `file2` (if any) is the empty partner |
+| `mode` | `combined` or `single` |
+| `node`, `workdir` | Where the job was reduced |
+| `status`, `reason` | Current status and why |
+| `size` | Size of the job directory in bytes (updated while it runs) |
+| `created`, `updated` | Unix times: when the job was added and when its status last changed |
+
 ### database/LWAPulsarsList.db: per-pulsar processing settings
 
-One row per pulsar in table `LWAPulsars`. Every column is stored as text.
+One row per pulsar in table `LWAPulsars`.
 
 | Column | Used for |
 |--------|----------|
@@ -235,33 +299,16 @@ One row per pulsar in table `LWAPulsars`. Every column is stored as text.
 | `nsbin` | `prepfold -n` for search folds |
 | `nsub` | Not currently used (`-nsub` is fixed at 128 in `makereducepulsar.py`) |
 | `dspsrbins` | `dspsr -b` |
-| `dspsrchans` | `dspsr -F <n>:D` |
+| `dspsrchans` | `dspsr -F <n>:D` (single-pulse archives always use 1024) |
 | `dspsrT` | `dspsr -L` sub-integration length (s) |
 | `subbanddstime` | `psrfits_subband -dstime` |
 | `dosinglepulse` | `1` = also make single-pulse `dspsr` archives (`_SP.ar`) |
 | `searchsinglepulse` | `1` = run the single-pulse search |
 | `searchscatteredpulse` | `1` = run the scattered-pulse search |
 
-### database/PulsarProcessing.db: job tracking
-
-This file is in `.gitignore` and only exists on the cluster. The copy in
-`database/old/` is empty. Schema *(inferred from the code)*:
-
-```sql
-CREATE TABLE processing (object text, filename1 text, filename2 text,
-                         node text, dir text, status text);
-```
-
-`filename1` and `filename2` are the same file for single-beam runs. Status flow:
-
-```
-processing → copied → scheduled (raw data queued for deletion) → row removed
-          ↘ waiting  (rsync failed; re-run check_and_upload_results.py)
-```
-
 ### database/PulsarProcessing.skip
 
-Pulsar names, one per line, that `startpulsarprocess.py` should never pick up.
+Pulsar names, one per line, that `discover.py` ignores.
 
 ## Adding a Pulsar
 
@@ -275,70 +322,65 @@ Pulsar names, one per line, that `startpulsarprocess.py` should never pick up.
    - `tzpar/hdr/<PSR>.hdr`, a DSPSR header template (see
      `tzpar/hdr/J1005+3015.hdr`). The Makefile appends `FREQ` and `DATAFILE`.
 
+Observations of a pulsar that's missing any of these go to `hold`. Once the
+configuration is in place, requeue them with `update_status.py queued <id>`.
+
 ## Configuration
 
-Paths are set in `common.py`:
+Everything is set in `common.py`:
 
-| Name | Value | Meaning |
-|------|-------|---------|
-| `DATA_PATH` | `/data/network/recent_data/pulsar/LK018` | Where raw observations arrive |
-| `DATABASE_PATH` | `<repo>/database` | Both SQLite databases and the skip list |
-| `TZPAR_PATH` | `<repo>/tzpar` | Timing models and DSPSR headers |
-| `RDQ_PATH` | `/home/jdowell/ClusterManagement/recentDataQueue` | Pending `rmrd` deletions |
+| Name | Meaning |
+|------|---------|
+| `DATA_PATH` | Where raw observations arrive (`/data/network/recent_data/pulsar/LK018`) |
+| `DATABASE`, `PULSARS_DATABASE`, `SKIP_FILE` | Job database, pulsar settings, skip list (all in `database/`) |
+| `TZPAR_PATH` | Timing models and DSPSR headers |
+| `RDQ_PATH` | Pending `rmrd` deletions |
+| `PAUSED_PIDS_PATH`, `CORRELATOR_FLAG_PATHS` | Files used by `regulatejob.py` for cluster sharing |
+| `ARCHIVE_HOST`, `ARCHIVE_PATH` | Where products are archived |
+| `NODES` | Processing nodes, their working directories, and `make -j`/`-l` settings |
+| `LARGE_PULSARS`, `LARGE_NODES` | Pulsars that need the bigger nodes |
+| `MAX_SIZE_DIFF`, `MAX_JOB_SIZE`, `MIN_FILE_AGE` | Thresholds described above |
 
 Other paths are hard-coded in the scripts themselves:
-
-- **The repository is expected to be checked out at `/home/pulsar/bin`.** The
-  generated Makefile and `check_and_upload_results.py` use this path directly.
 - `/usr/local/extensions/Pulsar/` holds `drx2drxi.py`, `writePsrfits2D.py` and
   `writePsrfits2DMulti.py` (from the pulsar extension).
 - `/usr/local/presto/` holds the PRESTO tools.
-- Node names (`lwaucf1`, `lwaucf2`, `lwaucf3`, `lwaucf6`) decide `make -j`
-  settings and which pulsars a node may process.
 
 ## Dependencies
 
-- Python 2 **and** Python 3 (see Known Issues), [LSL](https://github.com/lwa-project/lsl), NumPy, SciPy, matplotlib
+- Python 3 with [LSL](https://github.com/lwa-project/lsl), NumPy, SciPy, matplotlib, `psutil`
 - The LSL [pulsar extension](https://github.com/lwa-project/pulsar): `drx2drxi.py`, `writePsrfits2D*.py`, `combine_lwa2`
-- [PRESTO](https://github.com/scottransom/presto): `rfifind`, `prepfold`, `prepdata`, `prepsubband`, Python bindings
+- [PRESTO](https://github.com/scottransom/presto) with its Python 3 package: `rfifind`, `prepfold`, `prepdata`, `prepsubband`, `readfile`
 - [DSPSR](https://dspsr.sourceforge.net/) (with CUDA) and [PSRCHIVE](https://psrchive.sourceforge.net/): `dspsr`, `psrsh`, `pam`, `psradd`
 - [psrfits_utils](https://github.com/scottransom/psrfits_utils): `psrfits_subband`
-- `python-crontab`, `rsync`, `rmrd`, and passwordless SSH to `lda10g.alliance.unm.edu`
+- `rsync`, `ssh` (passwordless to `lda10g.alliance.unm.edu`), `rmrd`
+- [lwa_auth](https://github.com/lwa-project/lwa_auth), only for `report.py --upload`
 
-## Known Issues
+## Before First Use
 
-These need fixing before the pipeline can run reliably:
+- [ ] Set the real working directory for each node in `NODES`.
+- [ ] Run `init_database.py` and set up the crontab above.
+- [ ] Check the Python 3 port by re-reducing an observation that's already in
+      the archive and comparing products.
+- [ ] Check that PRESTO reads `.ignorechan` files as expected.
+      `create_ignore_chan.py` prints the channel count on a line before the
+      channel ranges, and that whole output becomes the file.
+- [ ] Define an OpScreen slot and fill in `OPSCREEN_SITE`/`OPSCREEN_SUBSYSTEM`.
 
-- **Mixed Python 2/3.** `check_and_upload_results.py`, `rfifind.py` and
-  `psr_directory_size.py` only run under Python 2. The generated Makefile calls
-  `python` for some steps and `python3` for others.
-- **`startpulsarprocess.py`** mixes tabs and spaces, which Python 3 rejects. It also has logic bugs:
-  - `RDQ_PATH + "pulsar-*"` is missing a `/`.
-  - Files are checked against the list of queue *files* instead of the list of
-    file names *inside* them.
-  - `result[0][0]` is read when `result` is empty.
-- **`get_mask_percentage.py`** has a typo (`form __future__`), so it always
-  fails. As a result, the single-pulse search always runs *without* the
-  rfifind mask.
-- **`makereducepulsar.py`**:
-  - The second `dspsr` fallback for tuning 1 (around line 172) is a malformed
-    command.
-  - `dspsrchans > 1024` compares text to a number. Python 2 always treats that
-    as true; Python 3 raises an error.
-- `common.py` defines `TEMPLATE_PATH` for a `templates/` directory that doesn't exist.
-- There is no script to create `PulsarProcessing.db`.
-- Failures aren't recorded anywhere. Skipped observations, failed `make` runs
-  and rsync errors only show up in terminal output and log files, and they are
-  not reported back to `pulsar_monitoring`.
+## Changes From the Old Pipeline
 
-## Future Direction
+The old scripts (`startpulsarprocess.py`, `check_and_upload_results.py`,
+`remove_completed_files*.py`, `remove_from_processing_db.py`,
+`add_pulsar_to_db.py`, `psr_directory_size.py`) are in git history before
+the `py3-cron-pipeline` branch. They needed Python 2 and were run by hand.
+Behavior changes worth knowing:
 
-The plan is to move this pipeline to the structure used by
-[eLWA_job_manager](https://github.com/lwa-project/eLWA_job_manager):
-
-- cron-driven stage scripts (discover → reduce → archive → clean),
-- one job table with stage-specific failure statuses and an `updated` timestamp,
-- a `report.py` that posts status to the public OpScreen dashboard.
-
-`pulsar_monitoring` could then read that status and reschedule observations
-that failed.
+- **Single-pulse searches now use the RFI mask.** `get_mask_percentage.py` had
+  a typo that made it always fail, so the old pipeline always searched
+  *unmasked* data.
+- A malformed `dspsr` fallback command (GPU 1, tuning 1) was fixed.
+- Single-pulse archives keep 1024 channels. That's what Python 2 actually did,
+  even though the code looked like it capped the channel count.
+- Observations with mismatched beam files are now recorded as `failed-obs`.
+  The old pipeline skipped them silently, and their raw data sat on disk
+  indefinitely.

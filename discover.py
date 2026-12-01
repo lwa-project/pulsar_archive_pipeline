@@ -1,0 +1,170 @@
+#!/usr/bin/env python3
+
+"""
+Look for new pulsar observations in DATA_PATH and add them to the job
+database.  Observations with unusable raw data are recorded as 'failed-obs'
+so they can be reported back to pulsar_monitoring.
+"""
+
+import os
+import sys
+import glob
+import time
+import sqlite3
+import argparse
+
+from common import *
+
+
+def load_skip_list():
+    try:
+        with open(SKIP_FILE, 'r') as fh:
+            return set(line.strip() for line in fh if line.strip())
+    except OSError:
+        return set()
+
+
+def load_known_pulsars():
+    conn = sqlite3.connect(PULSARS_DATABASE)
+    names = set(row[0] for row in conn.execute("SELECT name FROM LWAPulsars"))
+    conn.close()
+    return names
+
+
+def find_raw_files(pulsardir):
+    """
+    Return the raw DRX files in a pulsar directory as a sorted list of
+    (filename, mjd, identifier) tuples.
+    """
+
+    raw = []
+    for filename in glob.glob(os.path.join(pulsardir, '06*')):
+        basename = os.path.basename(filename)
+        if '-' in basename or 'timetags' in basename:
+            continue
+        parts = basename.split('_')
+        if len(parts) != 2:
+            continue
+        try:
+            mjd = int(parts[0], 10)
+            int(parts[1], 10)
+        except ValueError:
+            continue
+        raw.append((filename, mjd, parts[1]))
+    raw.sort()
+    return raw
+
+
+def group_observations(raw):
+    """
+    Group raw files into observations.  The two beams of an observation are
+    recorded to files with consecutive identifiers.
+    """
+
+    filenames = set(r[0] for r in raw)
+    used = set()
+    observations = []
+    for filename, mjd, identifier in raw:
+        if filename in used:
+            continue
+        partner = os.path.join(os.path.dirname(filename),
+                               "%s_%s" % (os.path.basename(filename).split('_')[0],
+                                          str(int(identifier, 10)+1).zfill(len(identifier))))
+        if partner in filenames and partner not in used:
+            observations.append((mjd, [filename, partner]))
+            used.update([filename, partner])
+        else:
+            observations.append((mjd, [filename]))
+            used.add(filename)
+    return observations
+
+
+def classify(files):
+    """
+    Decide how to reduce an observation.  Returns (status, mode, file1,
+    file2, reason).
+    """
+
+    if len(files) == 1:
+        size = os.path.getsize(files[0])
+        if size == 0:
+            return 'failed-obs', 'single', files[0], None, "the only beam file is empty"
+        return 'queued', 'single', files[0], None, "only one beam file was recorded"
+
+    size1, size2 = (os.path.getsize(f) for f in files)
+    if size1 == 0 and size2 == 0:
+        return 'failed-obs', 'combined', files[0], files[1], "both beam files are empty"
+    if size1 == 0 or size2 == 0:
+        good, empty = (files[1], files[0]) if size1 == 0 else (files[0], files[1])
+        return 'queued', 'single', good, empty, \
+               "%s is empty; reducing the other beam only" % os.path.basename(empty)
+
+    diff = abs(1.0 - size1/float(size2))
+    if diff > MAX_SIZE_DIFF:
+        return 'failed-obs', 'combined', files[0], files[1], \
+               "beam files differ in size by %.2f%%" % (diff*100)
+    return 'queued', 'combined', files[0], files[1], None
+
+
+def main(args):
+    exit_if_running(__file__)
+    if not os.path.exists(DATABASE):
+        print("Cannot find %s, run init_database.py first" % DATABASE)
+        sys.exit(1)
+
+    skip = load_skip_list()
+    known = load_known_pulsars()
+    pending = get_pending_deletions()
+    now = time.time()
+
+    conn = connect()
+    for pulsardir in sorted(glob.glob(os.path.join(DATA_PATH, '[BJ]*'))):
+        psr = os.path.basename(pulsardir)
+        if psr in skip:
+            if args.verbose:
+                print("%s: in the skip list, skipping" % psr)
+            continue
+
+        for mjd, files in group_observations(find_raw_files(pulsardir)):
+            label = "%s, MJD %i (%s)" % (psr, mjd, ', '.join(os.path.basename(f) for f in files))
+
+            known_job = conn.execute("SELECT id, status FROM jobs WHERE file1 IN (%s) OR file2 IN (%s)" \
+                                     % (','.join('?'*len(files)), ','.join('?'*len(files))),
+                                     files+files).fetchone()
+            if known_job is not None:
+                if args.verbose:
+                    print("%s: already job %i (%s)" % (label, known_job['id'], known_job['status']))
+                continue
+            if any(f in pending for f in files):
+                print("%s: queued for deletion, skipping" % label)
+                continue
+            if any(not os.access(f, os.R_OK) or now - os.path.getmtime(f) < MIN_FILE_AGE for f in files):
+                print("%s: still being written, skipping for now" % label)
+                continue
+
+            status, mode, file1, file2, reason = classify(files)
+            if status == 'queued':
+                if psr not in known:
+                    status, reason = 'hold', "%s is not in LWAPulsarsList.db" % psr
+                elif not os.path.exists(os.path.join(TZPAR_PATH, psr+'.par')):
+                    status, reason = 'hold', "tzpar/%s.par is missing" % psr
+                elif not os.path.exists(os.path.join(TZPAR_PATH, 'hdr', psr+'.hdr')):
+                    status, reason = 'hold', "tzpar/hdr/%s.hdr is missing" % psr
+
+            conn.execute("""INSERT INTO jobs (psr, mjd, file1, file2, mode, status, reason, created, updated)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                         (psr, mjd, file1, file2, mode, status, reason, now, now))
+            conn.commit()
+            print("%s: added as %s %s%s" % (label, mode, status, '' if reason is None else ' (%s)' % reason))
+    conn.close()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(
+        description="Find new pulsar observations and add them to the job database",
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter
+        )
+    parser.add_argument('-v', '--verbose', action='store_true',
+                        help='also report observations that are skipped or already known')
+    args = parser.parse_args()
+    main(args)
