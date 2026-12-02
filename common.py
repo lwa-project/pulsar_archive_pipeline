@@ -49,11 +49,10 @@ REVIEW_PATH = "/home/pulsar/public_html/review"
 
 # Processing nodes.  Each node reduces one observation at a time in its
 # working directory.  lwaucf1-3 use /data/local/pulsar (confirmed 2026-12-02).
-# TODO: confirm lwaucf6's working directory and whether it should be a node
+# lwaucf6 is not used: it's older, different hardware.
 NODES = {'lwaucf1': {'workdir': '/data/local/pulsar', 'make_jobs': 6, 'make_load': 14},
          'lwaucf2': {'workdir': '/data/local/pulsar', 'make_jobs': 6, 'make_load': 14},
          'lwaucf3': {'workdir': '/data/local/pulsar', 'make_jobs': 6, 'make_load': 14},
-         'lwaucf6': {'workdir': '/data/local/pulsar', 'make_jobs': 6, 'make_load': 14},
         }
 
 # Pulsars whose reductions need one of the larger nodes

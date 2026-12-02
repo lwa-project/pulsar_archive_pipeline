@@ -401,7 +401,6 @@ Other paths are hard-coded in the scripts themselves:
 ## Before First Use
 
 - [x] Set the working directory for lwaucf1-3 in `NODES` (`/data/local/pulsar`).
-- [ ] Confirm lwaucf6's working directory, or drop it from `NODES`.
 - [ ] Run `init_database.py` and set up the crontab above.
 - [ ] Check the Python 3 port by re-reducing an observation that's already in
       the archive and comparing products.
