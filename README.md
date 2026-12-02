@@ -241,7 +241,7 @@ values are listed in [RUNNING.md](RUNNING.md#where-things-live).
 - [PRESTO](https://github.com/scottransom/presto): `rfifind`, `prepfold`, `prepdata`, `prepsubband`, Python bindings
 - [DSPSR](https://dspsr.sourceforge.net/) (with CUDA) and [PSRCHIVE](https://psrchive.sourceforge.net/): `dspsr`, `psrsh`, `pam`, `psradd`
 - [psrfits_utils](https://github.com/scottransom/psrfits_utils): `psrfits_subband`
-- `python-crontab`, `rsync`, `rmrd`, and passwordless SSH to `lda10g.alliance.unm.edu`
+- `python-crontab`, `rsync`, `rmrd`, and SSH access to the archive host
 
 ## Known Issues
 

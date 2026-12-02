@@ -72,12 +72,10 @@ Everything is run by hand as `pulsar`, except the one cron job described in
 ## Cron
 
 The `pulsar` user's crontab only runs `regulatejob.py` from
-[eLWA_job_manager](https://github.com/lwa-project/eLWA_job_manager)
-(`pulsar_processing/regulatejob.py`). When a correlator flag file
-(`/home/eLWA/correlatorN` or `/home/jdowell/correlatorN`, where `N` matches the
-node's `lwaucfN` hostname) exists, it sends `SIGSTOP` to the `pulsar` user's
-reduction processes and records their PIDs in `/home/pulsar/<host>_pausedpids`.
-When the flag file goes away, it resumes them with `SIGCONT`.
+[eLWA_job_manager](https://github.com/lwa-project/eLWA_job_manager). It pauses
+pulsar reduction on a node while eLWA correlation is using it, and resumes it
+afterwards. The paused process IDs are listed in
+`/home/pulsar/<host>_pausedpids`.
 
 **A paused job looks exactly like a hung job.** Check for
 `/home/pulsar/<host>_pausedpids` before deciding something is stuck.
