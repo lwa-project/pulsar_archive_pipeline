@@ -7,11 +7,14 @@ results to the [LWA Pulsar Archive](https://lda10g.alliance.unm.edu/PulsarArchiv
 For the software environment needed to run it, see the LWA Software Library
 [pulsar extension](https://github.com/lwa-project/pulsar).
 
-> **Status (late 2026):** the pipeline is not running right now. Several scripts
-> still need Python 2 and there are known bugs (see [Known Issues](#known-issues)).
-> This README describes how the pipeline worked when it last ran. It was
-> reconstructed from the code, so treat anything marked *(inferred)* as a best
-> guess and correct it when you learn otherwise.
+For how to run it on the LWA UCF cluster (nodes, paths, restarting failed
+jobs), see [RUNNING.md](RUNNING.md).
+
+> **Status (December 2026):** reductions are being run by hand while the
+> pipeline is being reworked. Several scripts still need Python 2 and there are
+> known bugs (see [Known Issues](#known-issues)). This README was reconstructed
+> from the code, so treat anything marked *(inferred)* as a best guess and
+> correct it when you learn otherwise.
 
 ## Where This Fits
 
@@ -31,7 +34,7 @@ cadence comes around.
 ## Pipeline Overview
 
 ```
-  Raw DRX data arrives in /data/network/recent_data/pulsar/LK018/<PSR>/
+  Raw DRX data arrives in DATA_PATH/<PSR>/
                           │
                ┌──────────▼───────────────┐
                │  startpulsarprocess.py   │  Pick the oldest eligible observation,
@@ -58,64 +61,13 @@ cadence comes around.
                └──────────────────────────┘
 ```
 
-## How It Was Operated
-
-Apart from one cron job, every step was run **by hand** as the `pulsar` user.
-
-### Cron
-
-The `pulsar` user's crontab only runs `regulatejob.py` from the
-eLWA_job_manager repository. When a correlator flag file
-(`/home/eLWA/correlatorN` or `/home/jdowell/correlatorN`, where `N` matches the
-node's `lwaucfN` hostname) exists, it sends `SIGSTOP` to the `pulsar` user's
-reduction processes and records their PIDs in `/home/pulsar/<host>_pausedpids`.
-When the flag file goes away, it resumes them with `SIGCONT`.
-
-**A paused job looks exactly like a hung job.** Check for
-`/home/pulsar/<host>_pausedpids` before deciding something is stuck.
-
-`check_and_upload_results.py` also adds and removes a temporary cron job that
-runs `psr_directory_size.py` every 10 minutes for the observation being
-processed. That script records the largest size the working directory has
-reached in `<workdir>/<PSR>.txt`.
-
-### Manual workflow *(inferred)*
-
-1. **Start a job.** On a processing node, as `pulsar`, `cd` into a working
-   directory on local disk and run
-   ```
-   python /home/pulsar/bin/startpulsarprocess.py
-   ```
-   Each node/directory pair handles one observation at a time. If one is already
-   running there, the script says so and exits.
-2. **Watch it.** Progress goes to `<PSR>/<MJD>/reducepulsar.out`, and each step
-   writes its own `*.out` file in the same directory (see
-   [Working Directory Layout](#working-directory-layout)).
-3. **Check and upload.** When `make` has finished, from inside `<PSR>/<MJD>/`:
-   ```
-   python /home/pulsar/bin/check_and_upload_results.py 1
-   ```
-   The argument `1` means "start the next observation afterwards". Use `0` to
-   stop after this one.
-4. **Clean up raw data** now and then, after confirming uploads landed in the
-   archive:
-   ```
-   python /home/pulsar/bin/remove_completed_files2.py
-   ```
-
-### Recovery tools
-
-| Script | Purpose |
-|--------|---------|
-| `remove_from_processing_db.py` | Run from a working directory; interactively removes that node/directory's `processing` entries (e.g. after a crash) |
-| `add_pulsar_to_db.py <psr> <file1> <file2> <node> <dir>` | Register a run that was started by hand, so the rest of the pipeline knows about it |
-
 ## Script Details
 
 ### startpulsarprocess.py
 
 Looks through `DATA_PATH/[BJ]*` for raw files named `06*_<id>`, oldest pulsar
-directory first. A two-beam observation is a pair of files with consecutive
+directory first, and records the directory it was run from as the job's
+working directory. A two-beam observation is a pair of files with consecutive
 `<id>` values. An observation is skipped if:
 
 - the pulsar is listed in `database/PulsarProcessing.skip`,
@@ -265,8 +217,8 @@ Pulsar names, one per line, that `startpulsarprocess.py` should never pick up.
 
 ## Adding a Pulsar
 
-1. In `pulsar_monitoring`, run `addPulsar.py`, then create
-   `/data/network/recent_data/pulsar/LK018/<PSR>` on the UCF.
+1. In `pulsar_monitoring`, run `addPulsar.py`, then create the pulsar's raw
+   data directory (see [RUNNING.md](RUNNING.md#adding-a-pulsar-at-the-ucf)).
 2. Here, add:
    - a row to `LWAPulsarsList.db` (copying a similar pulsar's settings is a good
      starting point),
@@ -277,24 +229,10 @@ Pulsar names, one per line, that `startpulsarprocess.py` should never pick up.
 
 ## Configuration
 
-Paths are set in `common.py`:
-
-| Name | Value | Meaning |
-|------|-------|---------|
-| `DATA_PATH` | `/data/network/recent_data/pulsar/LK018` | Where raw observations arrive |
-| `DATABASE_PATH` | `<repo>/database` | Both SQLite databases and the skip list |
-| `TZPAR_PATH` | `<repo>/tzpar` | Timing models and DSPSR headers |
-| `RDQ_PATH` | `/home/jdowell/ClusterManagement/recentDataQueue` | Pending `rmrd` deletions |
-
-Other paths are hard-coded in the scripts themselves:
-
-- **The repository is expected to be checked out at `/home/pulsar/bin`.** The
-  generated Makefile and `check_and_upload_results.py` use this path directly.
-- `/usr/local/extensions/Pulsar/` holds `drx2drxi.py`, `writePsrfits2D.py` and
-  `writePsrfits2DMulti.py` (from the pulsar extension).
-- `/usr/local/presto/` holds the PRESTO tools.
-- Node names (`lwaucf1`, `lwaucf2`, `lwaucf3`, `lwaucf6`) decide `make -j`
-  settings and which pulsars a node may process.
+Paths are set in `common.py`: `DATA_PATH` (where raw observations arrive),
+`DATABASE_PATH`, `TZPAR_PATH`, and `RDQ_PATH` (pending raw-data deletions).
+Some paths and the node names are hard-coded in the scripts instead. The UCF
+values are listed in [RUNNING.md](RUNNING.md#where-things-live).
 
 ## Dependencies
 
@@ -317,6 +255,11 @@ These need fixing before the pipeline can run reliably:
   - Files are checked against the list of queue *files* instead of the list of
     file names *inside* them.
   - `result[0][0]` is read when `result` is empty.
+  - For two-beam observations, the check for files that aren't readable yet
+    never fires, so a job can start on a file that's still being copied.
+  - The error output of `makereducepulsar.py` is written into the Makefile
+    along with its normal output, so any warning breaks the Makefile.
+- **`remove_from_processing_db.py`** only accepts a capital `Y`.
 - **`get_mask_percentage.py`** has a typo (`form __future__`), so it always
   fails. As a result, the single-pulse search always runs *without* the
   rfifind mask.
