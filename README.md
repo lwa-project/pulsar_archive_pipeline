@@ -395,7 +395,7 @@ Other paths are hard-coded in the scripts themselves:
 - [PRESTO](https://github.com/scottransom/presto) with its Python 3 package: `rfifind`, `prepfold`, `prepdata`, `prepsubband`, `readfile`
 - [DSPSR](https://dspsr.sourceforge.net/) (with CUDA) and [PSRCHIVE](https://psrchive.sourceforge.net/): `dspsr`, `psrsh`, `pam`, `psradd`
 - [psrfits_utils](https://github.com/scottransom/psrfits_utils): `psrfits_subband`
-- `rsync`, `ssh` (passwordless to `lda10g.alliance.unm.edu`), `rmrd`
+- `rsync`, `ssh` (access to the archive host), `rmrd`
 - [lwa_auth](https://github.com/lwa-project/lwa_auth), only for `report.py --upload`
 
 ## Before First Use
