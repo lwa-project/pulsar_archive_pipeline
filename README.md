@@ -92,7 +92,7 @@ Prints a Makefile to stdout. It reads the pulsar's processing settings from
 DSPSR header template from `tzpar/hdr/<PSR>.hdr`. The default target builds, in
 order:
 
-| Target | Tools | Product per tuning (`drx_<MJD>_<PSR>_b<beam>t<1|2>…`) |
+| Target | Tools | Product per tuning (`drx_<MJD>_<PSR>_b<beam>t{1,2}…`) |
 |--------|-------|------|
 | `fits` | `drx2drxi.py`, `writePsrfits2D[Multi].py` | `_0001.fits` search-mode PSRFITS (deleted before upload) |
 | `masks` / `weights` | `create_ignore_chan.py`, `rfifind`, PRESTO `rfifind.py` | `_rfifind.mask`, `_rfifind.weights`, `.ignorechan` |
