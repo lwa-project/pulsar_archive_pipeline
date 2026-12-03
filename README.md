@@ -267,6 +267,20 @@ These need fixing before the pipeline can run reliably:
   the exit status of `writePsrfits2D[Multi].py`, and
   `check_writepsrfits_result.py` passes a log that has no progress bars in it.
   A run that dies before its first progress update is treated as a success.
+- **The `dspsr` GPU attempts may never succeed.** Each archive is tried on
+  GPU 2, GPU 1, GPU 0, then the CPU (see
+  [makereducepulsar.py](#makereducepulsarpy)). In archived runs from late 2024
+  and 2025, every archive ended up being made on the CPU:
+  - lwaucf1–3 only have GPUs 0 and 1, so `-cuda 2` always fails
+    (`device=2 >= ndevice=2`).
+  - The `-cuda 1` command was malformed until December 2026.
+  - `-cuda 0` with `-minram=6144` crashed with `std::bad_alloc`, probably
+    because a block that size doesn't fit in the GPU's 20 GB.
+
+  The December 2026 re-runs should show whether the GPUs still fail.
+- **`dspsr_<freq>MHz.out` files are empty.** Only dspsr's standard output goes
+  there. Its messages, including errors, go to standard error and end up in
+  `reducepulsar.out`.
 - `common.py` defines `TEMPLATE_PATH` for a `templates/` directory that doesn't exist.
 - There is no script to create `PulsarProcessing.db`.
 - Failures aren't recorded anywhere. Skipped observations, failed `make` runs
