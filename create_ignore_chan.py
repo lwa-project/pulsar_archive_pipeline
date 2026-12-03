@@ -73,7 +73,6 @@ def main():
     except AttributeError:
         # Python2 catch
         pass
-    print (out)
     nchan = int(out.strip('\n'))
     cmd = "readfile %s | grep Central | awk '{print $5}'" % infile
     p = subprocess.Popen(cmd,shell=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
