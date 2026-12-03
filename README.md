@@ -9,7 +9,9 @@ For the software environment needed to run it, see the LWA Software Library
 
 > **Status (late 2026):** the pipeline has just been reorganized into cron-driven
 > stage scripts and ported to Python 3. It has not yet been run on the cluster.
-> See [Before First Use](#before-first-use).
+> Meanwhile `main`, which still has the old hand-run scripts, is being run on
+> the cluster to produce reference results for checking this branch. See
+> [Before First Use](#before-first-use).
 
 ## Where This Fits
 
@@ -109,7 +111,7 @@ Suggested crontab for the `pulsar` user. `reduce.py` and `archive.py` go on
 **every** processing node, and the rest on **one** node:
 
 ```crontab
-# every processing node (lwaucf1, 2, 3, 6)
+# every processing node (lwaucf1, 2, 3)
 */10 * * * * python3 /home/pulsar/bin/reduce.py  >> /home/pulsar/logs/reduce-$(hostname).out 2>&1
 5,35 * * * * python3 /home/pulsar/bin/archive.py >> /home/pulsar/logs/archive-$(hostname).out 2>&1
 
@@ -119,6 +121,16 @@ Suggested crontab for the `pulsar` user. `reduce.py` and `archive.py` go on
 ```
 
 `regulatejob.py` keeps its own entry, as documented in eLWA_job_manager.
+
+On the nodes, PRESTO is only on `PATH` in interactive login shells, and cron's
+default `PATH` also leaves out `/usr/local/bin`. `reduce.py` therefore adds
+the settings in `REDUCTION_ENV`, `REDUCTION_PATH` and
+`REDUCTION_LD_LIBRARY_PATH` (`common.py`) when it starts `make`. Anything else
+that runs the reduction tools outside a login shell needs the same settings.
+
+`/home/pulsar/bin` is a git checkout, shared by all the nodes. Deploy with
+`git pull --ff-only` there. Don't commit in it: it can't push to GitHub, so
+commits made there stay on the cluster.
 
 Every cron script exits right away if another copy of itself is already
 running, so overlapping runs are safe. They also work fine when run by hand.
@@ -194,7 +206,8 @@ Runs on each node in `NODES` (`common.py`).
 2. If the node is idle and not claimed for eLWA correlation, it takes the oldest
    queued job that fits on disk. `J0034-0534` and `J0459-0210` only run on
    `lwaucf1`–`3`. It then writes `Make_<PSR>.psr` with `makereducepulsar.py` and
-   starts `make` detached from cron.
+   starts `make` detached from cron, with the reduction tools added to its
+   environment (see [Cron Schedule](#cron-schedule)).
 
 It won't reuse an existing job directory. If a retry finds one, the job fails
 and asks for the directory to be checked and removed first.
@@ -224,7 +237,8 @@ files and four `.dat` files.
 
 Many rules retry with different settings when a step fails. For example,
 `prepfold` is re-run with larger `-nsub` values, and `dspsr` falls back from
-GPU 2 → 1 → 0 → CPU.
+GPU 2 → 1 → 0 → CPU with `-minram=6144`, and finally to CPU with
+`-minram=13312`.
 
 ### archive.py
 
@@ -278,8 +292,8 @@ once `OPSCREEN_SITE`/`OPSCREEN_SUBSYSTEM` are set in `report.py`.
 | Script | Purpose |
 |--------|---------|
 | `check_drx2drxi_result.py` | Fails the step if `drx2drxi.py` processed less than 99% of the data |
-| `check_writepsrfits_result.py` | Fails the step if `writePsrfits2D` processed less than 99% of the data |
-| `create_ignore_chan.py` | Builds the list of channels for `rfifind`/`prepfold` to ignore (band edges, known RFI) |
+| `check_writepsrfits_result.py` | Fails the step if `writePsrfits2D` processed less than 99% of the data. It passes a log with no progress bars in it, and the Makefile ignores writePsrfits's exit status, so a run that dies before its first progress update isn't caught |
+| `create_ignore_chan.py` | Builds the list of channels for `rfifind`, `prepfold` and `prepsubband` to ignore (band edges, known RFI). Calls PRESTO's `readfile` |
 | `get_mask_percentage.py` | Fails if the rfifind mask zaps more than 40% of channels or intervals; the single-pulse search then runs without the mask |
 | `median_6.psh` | `psrsh` median-zap script for single-pulse archives |
 | `single_pulse_search.py` | Local copy of PRESTO's single-pulse search |
@@ -380,6 +394,7 @@ Everything is set in `common.py`:
 | `ARCHIVE_HOST`, `ARCHIVE_PATH` | Where products are archived |
 | `REVIEW_PATH` | Where review pages are written |
 | `NODES` | Processing nodes, their working directories, and `make -j`/`-l` settings |
+| `REDUCTION_ENV`, `REDUCTION_PATH`, `REDUCTION_LD_LIBRARY_PATH` | Environment added for `make`, so it finds PRESTO, DSPSR and the rest when run from cron |
 | `LARGE_PULSARS`, `LARGE_NODES` | Pulsars that need the bigger nodes |
 | `MAX_SIZE_DIFF`, `MAX_JOB_SIZE`, `MIN_FILE_AGE` | Thresholds described above |
 
@@ -404,9 +419,8 @@ Other paths are hard-coded in the scripts themselves:
 - [ ] Run `init_database.py` and set up the crontab above.
 - [ ] Check the Python 3 port by re-reducing an observation that's already in
       the archive and comparing products.
-- [ ] Check that PRESTO reads `.ignorechan` files as expected.
-      `create_ignore_chan.py` prints the channel count on a line before the
-      channel ranges, and that whole output becomes the file.
+- [x] Check that PRESTO reads `.ignorechan` files as expected. It didn't:
+      see [Changes From the Old Pipeline](#changes-from-the-old-pipeline).
 - [ ] Define an OpScreen slot and fill in `OPSCREEN_SITE`/`OPSCREEN_SUBSYSTEM`.
 - [ ] Serve `~pulsar/public_html` from the head node's web server (Apache
       `mod_userdir`, and `/home/pulsar` readable by the server).
@@ -416,15 +430,30 @@ Other paths are hard-coded in the scripts themselves:
 The old scripts (`startpulsarprocess.py`, `check_and_upload_results.py`,
 `remove_completed_files*.py`, `remove_from_processing_db.py`,
 `add_pulsar_to_db.py`, `psr_directory_size.py`) are in git history before
-the `py3-cron-pipeline` branch. They needed Python 2 and were run by hand.
+the `py3-cron-pipeline` branch, and were run by hand.
 Behavior changes worth knowing:
 
+- **The channel masks are now applied.** `create_ignore_chan.py` wrote the
+  channel count on the first line of every `.ignorechan` file, and PRESTO reads
+  only the first line, so the band edges and RFI ranges were never ignored.
 - **Single-pulse searches now use the RFI mask.** `get_mask_percentage.py` had
   a typo that made it always fail, so the old pipeline always searched
   *unmasked* data.
 - A malformed `dspsr` fallback command (GPU 1, tuning 1) was fixed.
-- Single-pulse archives keep 1024 channels. That's what Python 2 actually did,
-  even though the code looked like it capped the channel count.
+- `check_writepsrfits_result.py` works under Python 3. Before, it failed every
+  multi-beam reduction.
+- Single-pulse archives use 1024 channels (see the table below).
 - Observations with mismatched beam files are now recorded as `failed-obs`.
   The old pipeline skipped them silently, and their raw data sat on disk
   indefinitely.
+
+### Effect on archived results
+
+Results in the archive from before December 2026 were made with the old
+behavior:
+
+| Period | What happened | Products affected |
+|--------|---------------|-------------------|
+| March 2021 – December 2026 | `.ignorechan` files started with the channel count, so PRESTO ignored only the last channel instead of the band edges and RFI ranges. | Everything built with `-ignorechan`: rfifind masks and weights, `prepfold` `.pfd` files, `prepsubband` single-pulse and scattered-pulse searches |
+| At least July 2020 – December 2026 | `get_mask_percentage.py` always failed, so single-pulse searches never used the rfifind mask. | Single-pulse search products (`_singlepulse.{ps,tgz}`) |
+| October 2024 – December 2026 | A Python 3 change turned the single-pulse channel test into a real comparison, so pulsars with `dspsrchans` below 1024 (512 for 21 pulsars) got 512-channel `_SP.ar` files. Before and after this period they get 1024. | `…_SP.ar` single-pulse archives |
