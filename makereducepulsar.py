@@ -409,9 +409,9 @@ pfdrules = pfdrules + "\tprepfold -ncpus 2 -par %s/%s.par -ignorechan $*.ignorec
 pfdrules = pfdrules + "\tprepfold -ncpus 2 -par %s/%s.par -ignorechan $*.ignorechan -n %s -nsub %d -noxwin -o $*_search_unmasked -dm %s $< > $*_search_unmasked.out; fi ; fi ; fi ; fi ; fi ; fi ; fi\n\n" % (TZPAR_PATH,psrname,nsbin,nprepsub*26,dm)
 
 subrules = subrules + "%_subs_0001.fits: %_0001.fits %_rfifind.weights\n"
-subrules = subrules + "\tpsrfits_subband -weights $*_rfifind.weights -o $*_subs -nsub %s -dm %s -dstime %s $* > $*_subs.out; if [ $$? -ne 0 ] || [ `echo $(test -e $*_subs*.fits) $$?` -ne 0 ] ; then \\\n" % (nprepsub,dm,dstime)
-subrules = subrules + "\tpsrfits_subband -o $*_subs -nsub %s -dm %s -dstime %s $* > $*_subs.out; if [ $$? -ne 0 ] || [ `echo $(test -e $*_subs*.fits) $$?` -ne 0 ] ; then \\\n" % (nprepsub,dm,dstime)
-subrules = subrules + "\tpsrfits_subband -weights $*_rfifind.weights -o $*_subs -nsub %d -dm %s -dstime %s $* > $*_subs.out; if [ $$? -ne 0 ] || [ `echo $(test -e $*_subs*.fits) $$?` -ne 0 ] ; then \\\n" % (nprepsub*2,dm,dstime)
+subrules = subrules + "\tpsrfits_subband -weights $*_rfifind.weights -o $*_subs -nsub %s -dm %s -dstime %s $* > $*_subs.out; if [ $$? -ne 0 ] || [ ! -s $*_subs_0001.fits ] ; then rm -f $*_subs_*.fits ; \\\n" % (nprepsub,dm,dstime)
+subrules = subrules + "\tpsrfits_subband -o $*_subs -nsub %s -dm %s -dstime %s $* > $*_subs.out; if [ $$? -ne 0 ] || [ ! -s $*_subs_0001.fits ] ; then rm -f $*_subs_*.fits ; \\\n" % (nprepsub,dm,dstime)
+subrules = subrules + "\tpsrfits_subband -weights $*_rfifind.weights -o $*_subs -nsub %d -dm %s -dstime %s $* > $*_subs.out; if [ $$? -ne 0 ] || [ ! -s $*_subs_0001.fits ] ; then rm -f $*_subs_*.fits ; \\\n" % (nprepsub*2,dm,dstime)
 subrules = subrules + "\tpsrfits_subband -o $*_subs -nsub %d -dm %s -dstime %s $* > $*_subs.out; fi ; fi ; fi\n\n" % (nprepsub*2,dm,dstime)
 
 datrules = datrules + "%%_DM%s_topo_masked.dat: %%_0001.fits %%_rfifind.mask %%_DM%s_topo_unmasked.dat %%.ignorechan\n" % (dm,dm)
