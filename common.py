@@ -15,7 +15,7 @@ __all__ = ['DATA_PATH', 'DATABASE_PATH', 'DATABASE', 'PULSARS_DATABASE', 'SKIP_F
            'STATUSES', 'FAILED_STATUSES', 'VERDICTS',
            'connect', 'find_script_pids', 'exit_if_running',
            'get_pending_deletions', 'is_correlator_active', 'is_paused',
-           'get_dir_size', 'format_size', 'job_dir']
+           'get_dir_size', 'format_size', 'job_dir', 'reduction_env']
 
 
 _BASE_PATH = os.path.dirname(os.path.abspath(__file__))
@@ -54,6 +54,16 @@ NODES = {'lwaucf1': {'workdir': '/data/local/pulsar', 'make_jobs': 6, 'make_load
          'lwaucf2': {'workdir': '/data/local/pulsar', 'make_jobs': 6, 'make_load': 14},
          'lwaucf3': {'workdir': '/data/local/pulsar', 'make_jobs': 6, 'make_load': 14},
         }
+
+# Environment the reduction tools need.  On the nodes, PRESTO and friends are
+# only set up for interactive login shells, so make run from cron (or a plain
+# `ssh host command`) can't find readfile, rfifind, prepfold, ...  cron's default
+# PATH also leaves out /usr/local/bin (dspsr, psrfits_subband, combine_lwa2, ...).
+REDUCTION_ENV = {'PRESTO': '/usr/local/presto',
+                 'TEMPO': '/usr/local/tempo',
+                 'PGPLOT_DIR': '/usr/lib'}
+REDUCTION_PATH = ['/usr/local/bin', '/usr/local/presto/bin', '/usr/local/cuda/bin']
+REDUCTION_LD_LIBRARY_PATH = ['/usr/local/presto/lib']
 
 # Pulsars whose reductions need one of the larger nodes
 LARGE_PULSARS = ['J0034-0534', 'J0459-0210']
@@ -211,6 +221,20 @@ def format_size(size):
         if size >= scale:
             return "%.2f %s" % (size/scale, units)
     return "%i B" % size
+
+
+def reduction_env():
+    """
+    Return a copy of the current environment with the settings the reduction
+    tools need added (see REDUCTION_ENV).
+    """
+
+    env = dict(os.environ)
+    env.update(REDUCTION_ENV)
+    for var, extra in (('PATH', REDUCTION_PATH), ('LD_LIBRARY_PATH', REDUCTION_LD_LIBRARY_PATH)):
+        parts = [p for p in env.get(var, '').split(os.pathsep) if p]
+        env[var] = os.pathsep.join(parts + [p for p in extra if p not in parts])
+    return env
 
 
 def job_dir(job):

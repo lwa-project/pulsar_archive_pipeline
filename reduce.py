@@ -120,7 +120,7 @@ def start_job(conn, job, hostname, config):
         cmd.append(job['file2'])
     with open(os.path.join(jobdir, makefile), 'w') as fh:
         with open(os.path.join(jobdir, 'makefile.err'), 'w') as eh:
-            status = subprocess.call(cmd, cwd=jobdir, stdout=fh, stderr=eh)
+            status = subprocess.call(cmd, cwd=jobdir, stdout=fh, stderr=eh, env=reduction_env())
     if status != 0:
         set_status(conn, job, 'failed-r', "Makefile generation failed; see makefile.err")
         return False
@@ -131,7 +131,7 @@ def start_job(conn, job, hostname, config):
     # Run make detached from cron, recording its exit status when it finishes
     script = "( time make -j%i -l%i -f %s ) > reducepulsar.out 2>&1; echo $? > make.status" \
              % (config['make_jobs'], config['make_load'], makefile)
-    proc = subprocess.Popen(['/bin/bash', '-c', script], cwd=jobdir,
+    proc = subprocess.Popen(['/bin/bash', '-c', script], cwd=jobdir, env=reduction_env(),
                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                             start_new_session=True)
     with open(os.path.join(jobdir, 'make.pid'), 'w') as fh:
