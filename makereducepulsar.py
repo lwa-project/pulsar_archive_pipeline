@@ -203,8 +203,11 @@ for drxfile,beam,drxfreq in zip(drxfiles,drxbeams,drxfreqs):
             arfilename = "%d_%s_%sMHz%s_SP" % (mjd,psrname,drxfreq[0],scannum)
             prevarfilename = "%d_%s_%sMHz%s" % (mjd,psrname,drxfreq[0],scannum)
         # Under Python 2 the old `dspsrchans > 1024` test compared text to a
-        # number and was always true, so single-pulse archives have always
-        # used 1024 channels.  Keep that for consistency with the archive.
+        # number and was always true, so single-pulse archives used 1024
+        # channels.  The int() conversion added in the October 2024 Python 3
+        # port made the test real, so from then until December 2026 pulsars
+        # with dspsrchans = 512 got 512-channel _SP archives instead.  Use
+        # 1024 again, matching the py3-cron-pipeline branch.
         spdspsrchans = 1024
         arrules = arrules + "%s.ar: %s_b%dt1.dat %s_%s.hdr %s.ar\n" % (arfilename,os.path.basename(drxfile),beam,psrname,drxfreq[0],prevarfilename)
         arrules = arrules + "\tdspsr -F%s:D -b%s -E %s/%s.par -turns 1 -nsub 100 -O %s -a PSRFITS -minram=6144 -cuda 2 %s_%s.hdr > dspsr_singlepulse_%sMHz.out ; if [ $$? -ne 0 ] ; then \\\n" % (spdspsrchans,"1024",TZPAR_PATH,psrname,arfilename,psrname,drxfreq[0],drxfreq[0])
