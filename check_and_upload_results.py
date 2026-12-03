@@ -9,7 +9,7 @@ import sqlite3
 import socket
 
 from common import DATABASE_PATH
-import crontab
+#import crontab
 
 checkpsr = sys.argv[1]
 
@@ -43,7 +43,7 @@ if __name__ == "__main__":
         fitsfiles = glob.glob("*.fits")
         fitsfiles = [x for x in fitsfiles if x not in subfiles]
         for fitsfile in fitsfiles:
-            print "Removing %s" % fitsfile
+            print("Removing %s" % fitsfile)
             try:
                 os.remove(fitsfile)
             except OSError:
@@ -69,7 +69,7 @@ if __name__ == "__main__":
         fitsfiles = glob.glob("*.fits")
         fitsfiles = [x for x in fitsfiles if x not in subfiles]
         for fitsfile in fitsfiles:
-            print "Removing %s" % fitsfile
+            print("Removing %s" % fitsfile)
             try:
                 os.remove(fitsfile)
             except OSError:
@@ -77,9 +77,9 @@ if __name__ == "__main__":
 
     #Check size of directory before copying to Pulsar Archive
     dirsize = get_size()
-    print dirsize
+    print(dirsize)
     if dirsize > 110 * 1024 * 1024 * 1024:
-        print "Directory size larger than expected, not copying"
+        print("Directory size larger than expected, not copying")
         sys.exit(4)
 
     currentdir = os.getcwd()
@@ -90,18 +90,18 @@ if __name__ == "__main__":
     os.chdir(pulsardirname)
 
     #controls for removing the existing cronjob 
-    cron=crontab.CronTab(user='pulsar')
-    for job in cron:
-        if job.command.find(pulsarname)>0:
-            cron.remove(job)
-	    #job.delete()
-    cron.write()
+    #cron=crontab.CronTab(user='pulsar')
+    #for job in cron:
+    #    if job.command.find(pulsarname)>0:
+    #        cron.remove(job)
+    #        #job.delete()
+    #cron.write()
 
     cmd = "rsync -rP --bwlimit=50000 %s lda10g.alliance.unm.edu:/FileStore/PulsarArchive/%s/" % (mjd,pulsarname)
     p = subprocess.Popen(cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     out, err = p.communicate()
     if p.returncode != 0:
-      print "Rsync returned an error, marking DB entry as waiting and exiting"
+      print("Rsync returned an error, marking DB entry as waiting and exiting")
       conn = sqlite3.connect(os.path.join(DATABASE_PATH, 'PulsarProcessing.db'))
       c = conn.cursor()
       hostname = socket.gethostname()
@@ -116,9 +116,9 @@ if __name__ == "__main__":
     conn = sqlite3.connect('/home/pulsar/bin/database/PulsarProcessing.db')
     c = conn.cursor()
     hostname = socket.gethostname()
-    print pulsarname, hostname, processdirname
+    print(pulsarname, hostname, processdirname)
     t1 = (pulsarname,hostname,processdirname)
-    print t1
+    print(t1)
     c.execute("UPDATE processing set status='copied' WHERE object=? AND node=? AND dir=?",t1)
     conn.commit()
     if (int(checkpsr) == 1):
@@ -127,12 +127,13 @@ if __name__ == "__main__":
 #    out, err = p.communicate()
       # controls for adding cronjob for new pulsar process 
       out=p.stdout.readlines()
-      for line in out:
-          if line.find("Starting")>=0:
-              new_pulsarname=line.split()[3]
-      	      cron=crontab.CronTab(user='pulsar')
-      	      new_job=cron.new(command='python /home/pulsar/bin/psr_directory_size.py '+new_pulsarname+' '+processdirname)
-              new_job.minute.every(10)
-              new_job.enable()
-      	      cron.write()
+      ## cronjob for directory size
+      #for line in out:
+      #    if line.find("Starting")>=0:
+      #        new_pulsarname=line.split()[3]
+      #	      cron=crontab.CronTab(user='pulsar')
+      #	      new_job=cron.new(command='python /home/pulsar/bin/psr_directory_size.py '+new_pulsarname+' '+processdirname)
+      #        new_job.minute.every(10)
+      #        new_job.enable()
+      #	      cron.write()
       sys.exit(0)
