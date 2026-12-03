@@ -11,8 +11,10 @@ For how to run it on the LWA UCF cluster (nodes, paths, restarting failed
 jobs), see [RUNNING.md](RUNNING.md).
 
 > **Status (December 2026):** reductions are being run by hand while the
-> pipeline is being reworked. Several scripts still need Python 2 and there are
-> known bugs (see [Known Issues](#known-issues)). This README was reconstructed
+> pipeline is being reworked. Everything in the reduction path now runs under
+> Python 3, but there are known bugs (see [Known Issues](#known-issues)), and
+> some archived results were affected by bugs fixed in December 2026 (see
+> [Changes Affecting Archived Results](#changes-affecting-archived-results)). This README was reconstructed
 > from the code, so treat anything marked *(inferred)* as a best guess and
 > correct it when you learn otherwise.
 
@@ -108,7 +110,8 @@ files and four `.dat` files.
 
 Many rules retry with different settings when a step fails. For example,
 `prepfold` is re-run with larger `-nsub` values, and `dspsr` falls back from
-GPU 2 → 1 → 0 → CPU.
+GPU 2 → 1 → 0 → CPU with `-minram=6144`, and finally to CPU with
+`-minram=13312`.
 
 ### check_and_upload_results.py
 
@@ -124,12 +127,14 @@ GPU 2 → 1 → 0 → CPU.
    Exits with code 1, 2 or 3 if a count is wrong.
 2. Deletes the large search-mode FITS files (everything except `_subs_`).
 3. Refuses to upload if the directory is still over 110 GB (exit code 4).
-4. Removes the `psr_directory_size.py` cron job for this pulsar.
-5. `rsync`s `<MJD>/` to `lda10g.alliance.unm.edu:/FileStore/PulsarArchive/<PSR>/`.
+4. `rsync`s `<MJD>/` to `lda10g.alliance.unm.edu:/FileStore/PulsarArchive/<PSR>/`.
    On failure it marks the entry `waiting` and exits with code 5.
-6. Deletes the local working directory, marks the entry `copied`, and, if
-   asked, runs `startpulsarprocess.py` and sets up the size-tracking cron job
-   for the new observation.
+5. Deletes the local working directory, marks the entry `copied`, and, if
+   asked, runs `startpulsarprocess.py` for the next observation.
+
+It used to add and remove a `psr_directory_size.py` cron job for each
+observation as well. That code is commented out because the removal step
+didn't work under Python 3 and left stale cron entries behind.
 
 ### remove_completed_files.py / remove_completed_files2.py
 
@@ -145,17 +150,17 @@ undone.**
 |--------|---------|
 | `check_drx2drxi_result.py` | Fails the step if `drx2drxi.py` processed less than 99% of the data |
 | `check_writepsrfits_result.py` | Fails the step if `writePsrfits2D` processed less than 99% of the data |
-| `create_ignore_chan.py` | Builds the list of channels for `rfifind`/`prepfold` to ignore (band edges, roll-off) |
-| `get_mask_percentage.py` | Fails if the rfifind mask zaps more than 40% of channels or intervals; used to decide whether single-pulse searches use the mask |
+| `create_ignore_chan.py` | Builds the list of channels for `rfifind`, `prepfold` and `prepsubband` to ignore (band edges, roll-off, known RFI). Calls PRESTO's `readfile`, so PRESTO's `bin/` must be on `PATH` |
+| `get_mask_percentage.py` | Fails if the rfifind mask zaps more than 40% of channels or intervals; used to decide whether single-pulse searches use the mask. Uses PRESTO's `presto.rfifind` module |
 | `median_6.psh` | `psrsh` median-zap script for single-pulse archives |
-| `rfifind.py`, `single_pulse_search.py` | Local copies of PRESTO scripts |
+| `single_pulse_search.py` | Local copy of the PRESTO script |
 | `crab_search.py`, `crab_plot.py` | Scattered (giant) pulse search and plotting |
 
 ## Working Directory Layout
 
 ```
 <workdir>/                          # one per node; tracked as node+dir in the DB
-├── <PSR>.txt                       # peak directory size in MB (psr_directory_size.py)
+├── <PSR>.txt                       # peak directory size in MB (psr_directory_size.py; no longer run)
 └── <PSR>/
     └── <MJD>/
         ├── Make_<PSR>.psr          # generated Makefile
@@ -236,21 +241,19 @@ values are listed in [RUNNING.md](RUNNING.md#where-things-live).
 
 ## Dependencies
 
-- Python 2 **and** Python 3 (see Known Issues), [LSL](https://github.com/lwa-project/lsl), NumPy, SciPy, matplotlib
+- Python 3, [LSL](https://github.com/lwa-project/lsl), NumPy, SciPy, matplotlib
 - The LSL [pulsar extension](https://github.com/lwa-project/pulsar): `drx2drxi.py`, `writePsrfits2D*.py`, `combine_lwa2`
-- [PRESTO](https://github.com/scottransom/presto): `rfifind`, `prepfold`, `prepdata`, `prepsubband`, Python bindings
+- [PRESTO](https://github.com/scottransom/presto): `rfifind`, `prepfold`, `prepdata`, `prepsubband`, `readfile`, Python bindings
 - [DSPSR](https://dspsr.sourceforge.net/) (with CUDA) and [PSRCHIVE](https://psrchive.sourceforge.net/): `dspsr`, `psrsh`, `pam`, `psradd`
 - [psrfits_utils](https://github.com/scottransom/psrfits_utils): `psrfits_subband`
-- `python-crontab`, `rsync`, `rmrd`, and SSH access to the archive host
+- `rsync`, `rmrd`, and SSH access to the archive host
 
 ## Known Issues
 
 These need fixing before the pipeline can run reliably:
 
-- **Mixed Python 2/3.** `check_and_upload_results.py`, `rfifind.py` and
-  `psr_directory_size.py` only run under Python 2. The generated Makefile calls
-  `python` for some steps and `python3` for others.
-- **`startpulsarprocess.py`** mixes tabs and spaces, which Python 3 rejects. It also has logic bugs:
+- **`psr_directory_size.py`** is still Python 2 only. Nothing runs it any more.
+- **`startpulsarprocess.py`** has logic bugs:
   - `RDQ_PATH + "pulsar-*"` is missing a `/`.
   - Files are checked against the list of queue *files* instead of the list of
     file names *inside* them.
@@ -260,19 +263,26 @@ These need fixing before the pipeline can run reliably:
   - The error output of `makereducepulsar.py` is written into the Makefile
     along with its normal output, so any warning breaks the Makefile.
 - **`remove_from_processing_db.py`** only accepts a capital `Y`.
-- **`get_mask_percentage.py`** has a typo (`form __future__`), so it always
-  fails. As a result, the single-pulse search always runs *without* the
-  rfifind mask.
-- **`makereducepulsar.py`**:
-  - The second `dspsr` fallback for tuning 1 (around line 172) is a malformed
-    command.
-  - `dspsrchans > 1024` compares text to a number. Python 2 always treats that
-    as true; Python 3 raises an error.
+- **The writePsrfits step can pass when it shouldn't.** The Makefile ignores
+  the exit status of `writePsrfits2D[Multi].py`, and
+  `check_writepsrfits_result.py` passes a log that has no progress bars in it.
+  A run that dies before its first progress update is treated as a success.
 - `common.py` defines `TEMPLATE_PATH` for a `templates/` directory that doesn't exist.
 - There is no script to create `PulsarProcessing.db`.
 - Failures aren't recorded anywhere. Skipped observations, failed `make` runs
   and rsync errors only show up in terminal output and log files, and they are
   not reported back to `pulsar_monitoring`.
+
+## Changes Affecting Archived Results
+
+Bugs fixed in December 2026 changed what the pipeline produces. Results in the
+archive from before then were made with the old behaviour:
+
+| Period | What happened | Products affected |
+|--------|---------------|-------------------|
+| March 2021 – December 2026 | `create_ignore_chan.py` wrote a debug line (the channel count) at the top of every `.ignorechan` file. PRESTO reads only the first non-blank line of that file, so it ignored just the last channel instead of the band edges and RFI ranges. | Everything built with `-ignorechan`: rfifind masks and weights, `prepfold` `.pfd` files, `prepsubband` single-pulse and scattered-pulse searches |
+| At least July 2020 – December 2026 | `get_mask_percentage.py` had a syntax error and always failed, so single-pulse searches never used the rfifind mask. | Single-pulse search products (`_singlepulse.{ps,tgz}`) |
+| October 2024 – December 2026 | A Python 3 change turned the single-pulse channel test into a real comparison, so pulsars with `dspsrchans` below 1024 (512 for 21 pulsars) got 512-channel `_SP.ar` files. Before and after this period they get 1024. | `…_SP.ar` single-pulse archives |
 
 ## Future Direction
 
