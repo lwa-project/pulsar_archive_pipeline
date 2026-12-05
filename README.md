@@ -236,8 +236,16 @@ When combining two beams, `combine_lwa2` merges all four tunings into
 files and four `.dat` files.
 
 Many rules retry with different settings when a step fails. For example,
-`prepfold` is re-run with larger `-nsub` values, and `dspsr` falls back from
-GPU 2 → 1 → 0 → CPU with `-minram=6144`, and finally to CPU with
+`prepfold` is re-run with larger `-nsub` values.
+
+Each `dspsr` run first asks [dspsr_minram.py](dspsr_minram.py) how much memory
+it needs. The script runs the same `dspsr` command on the CPU with a 1 MB limit,
+which stops during setup after a few seconds and reports the minimum, and works
+out the GPU minimum from the same output. The archive is then made with
+`-minram` set to twice the minimum, capped at 16 GB but never below the
+minimum, on GPU 1, then GPU 0, then the CPU. If the GPU minimum is over 16 GB,
+the archive goes straight to the CPU. If the probe fails, the older fixed chain
+is used: GPU 2 → 1 → 0 → CPU with `-minram=6144`, then CPU with
 `-minram=13312`.
 
 ### archive.py
@@ -415,17 +423,19 @@ Other paths are hard-coded in the scripts themselves:
 
 ## Known Issues
 
-- **The `dspsr` GPU attempts may never succeed.** Each archive is tried on
-  GPU 2, GPU 1, GPU 0, then the CPU (see
-  [makereducepulsar.py](#makereducepulsarpy)). In archived runs from late 2024
-  and 2025, every archive ended up being made on the CPU:
-  - lwaucf1–3 only have GPUs 0 and 1, so `-cuda 2` always fails
+- **Archives from late 2024 to December 2026 were made on the CPU.** Each
+  archive was tried on GPU 2, GPU 1, GPU 0, then the CPU, and every GPU
+  attempt failed:
+  - lwaucf1–3 only have GPUs 0 and 1, so `-cuda 2` always failed
     (`device=2 >= ndevice=2`).
   - The `-cuda 1` command was malformed until December 2026.
-  - `-cuda 0` with `-minram=6144` crashed with `std::bad_alloc`, probably
-    because a block that size doesn't fit in the GPU's 20 GB.
+  - `-cuda` runs crashed with `std::bad_alloc` because the installed dspsr had
+    stale CUDA objects (lwa-project/pulsar#22). A clean rebuild fixed this.
 
-  The December 2026 re-runs should show whether the GPUs still fail.
+  The 35.1 MHz band also needs more than the old fixed 6144 MB on the GPU, so it
+  always fell back to the CPU. The memory probe described under
+  [makereducepulsar.py](#makereducepulsarpy) replaced the fixed limits in
+  December 2026.
 - **`dspsr_<freq>MHz.out` files are empty.** Only dspsr's standard output goes
   there. Its messages, including errors, go to standard error and end up in
   `reducepulsar.out`.
