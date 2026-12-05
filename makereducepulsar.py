@@ -30,6 +30,34 @@ except AttributeError:
     pass
 parpsrname = out.strip("JB\n")
 
+
+def dspsr_recipe(args, hdr, out):
+    """
+    Makefile recipe lines for one dspsr run.
+
+    dspsr_minram.py asks dspsr (on the CPU, in a few seconds) how much RAM
+    this command needs and applies the memory rule: -minram is twice the
+    minimum, capped at 16 GB (but never below the minimum), and the GPU is
+    used only if its minimum fits under the cap.  The GPU run tries device 1
+    then device 0, then falls back to the CPU.  If the probe fails, the
+    older fixed-size chain is used.
+    """
+    probe = "python3 %s/dspsr_minram.py --plan -- %s %s" % (SCRIPT_PATH, args, hdr)
+    cmd = "dspsr %s -minram=%%s %%s %s > %s" % (args, hdr, out)
+    lines = [
+        "set -- `%s` ; \\" % probe,
+        "if [ \"$$1\" = gpu ] ; then \\",
+        "  %s || %s || %s ; \\" % (cmd % ("$$2", "-cuda 1"), cmd % ("$$2", "-cuda 0"), cmd % ("$$3", "-t1")),
+        "elif [ \"$$1\" = cpu ] ; then \\",
+        "  %s ; \\" % (cmd % ("$$3", "-t1")),
+        "else \\",
+        "  %s || %s || %s || %s || %s ; \\" % (cmd % ("6144", "-cuda 2"), cmd % ("6144", "-cuda 1"),
+                                               cmd % ("6144", "-cuda 0"), cmd % ("6144", "-t1"),
+                                               cmd % ("13312", "-t1")),
+        "fi",
+    ]
+    return "".join("\t%s\n" % l for l in lines)
+
 conn = sqlite3.connect(os.path.join(DATABASE_PATH, 'LWAPulsarsList.db'))
 c = conn.cursor()
 c.execute("SELECT name,dm,writepsrnchan,ra,dec,ntbin,nsub,nsbin,dspsrbins,dspsrchans,dspsrT,writepsrnsblk,subbanddstime,dosinglepulse,searchsinglepulse,searchscatteredpulse FROM LWAPulsars WHERE name=?",(psrname,))
@@ -168,11 +196,7 @@ for drxfile,beam,drxfreq in zip(drxfiles,drxbeams,drxfreqs):
     else:
         arfilename = "%d_%s_%sMHz%s" % (mjd,psrname,drxfreq[0],scannum)
     arrules = arrules + "%s.ar: %s_b%dt1.dat %s_%s.hdr\n" % (arfilename,os.path.basename(drxfile),beam,psrname,drxfreq[0])
-    arrules = arrules + "\tdspsr -F%s:D -b%s -E %s/%s.par -L%s -A -O %s -a PSRFITS -minram=6144 -cuda 2 %s_%s.hdr > dspsr_%sMHz.out ; if [ $$? -ne 0 ] ; then \\\n" % (dspsrchans,dspsrbins,TZPAR_PATH,psrname,dspsrT,arfilename,psrname,drxfreq[0],drxfreq[0])
-    arrules = arrules + "\tdspsr -F%s:D -b%s -E %s/%s.par -L%s -A -O %s -a PSRFITS -minram=6144 -cuda 1 %s_%s.hdr > dspsr_%sMHz.out ; if [ $$? -ne 0 ] ; then \\\n" % (dspsrchans,dspsrbins,TZPAR_PATH,psrname,dspsrT,arfilename,psrname,drxfreq[0],drxfreq[0])
-    arrules = arrules + "\tdspsr -F%s:D -b%s -E %s/%s.par -L%s -A -O %s -a PSRFITS -minram=6144 -cuda 0 %s_%s.hdr > dspsr_%sMHz.out ; if [ $$? -ne 0 ] ; then \\\n" % (dspsrchans,dspsrbins,TZPAR_PATH,psrname,dspsrT,arfilename,psrname,drxfreq[0],drxfreq[0])
-    arrules = arrules + "\tdspsr -F%s:D -b%s -E %s/%s.par -L%s -A -O %s -a PSRFITS -minram=6144 -t1 %s_%s.hdr > dspsr_%sMHz.out ; if [ $$? -ne 0 ] ; then \\\n" % (dspsrchans,dspsrbins,TZPAR_PATH,psrname,dspsrT,arfilename,psrname,drxfreq[0],drxfreq[0])
-    arrules = arrules + "\tdspsr -F%s:D -b%s -E %s/%s.par -L%s -A -O %s -a PSRFITS -minram=13312 -t1 %s_%s.hdr > dspsr_%sMHz.out ; fi ; fi ; fi; fi \n" % (dspsrchans,dspsrbins,TZPAR_PATH,psrname,dspsrT,arfilename,psrname,drxfreq[0],drxfreq[0])
+    arrules = arrules + dspsr_recipe("-F%s:D -b%s -E %s/%s.par -L%s -A -O %s -a PSRFITS" % (dspsrchans,dspsrbins,TZPAR_PATH,psrname,dspsrT,arfilename), "%s_%s.hdr" % (psrname,drxfreq[0]), "dspsr_%sMHz.out" % (drxfreq[0]))
     if dosinglepulse != "1":
         arrules = arrules + "\ttest -e $@ && rm $<\n\n"
     else:
@@ -185,11 +209,7 @@ for drxfile,beam,drxfreq in zip(drxfiles,drxbeams,drxfreqs):
         arfilename = "%d_%s_%sMHz%s" % (mjd,psrname,drxfreq[1],scannum)
         prevarfilename = "%d_%s_%sMHz%s" % (mjd,psrname,drxfreq[0],scannum)
     arrules = arrules + "%s.ar: %s_b%dt2.dat %s_%s.hdr %s.ar\n" % (arfilename,os.path.basename(drxfile),beam,psrname,drxfreq[1],prevarfilename)
-    arrules = arrules + "\tdspsr -F%s:D -b%s -E %s/%s.par -L%s -A -O %s -a PSRFITS -minram=6144 -cuda 2 %s_%s.hdr > dspsr_%sMHz.out ; if [ $$? -ne 0 ] ; then \\\n" % (dspsrchans,dspsrbins,TZPAR_PATH,psrname,dspsrT,arfilename,psrname,drxfreq[1],drxfreq[1])
-    arrules = arrules + "\tdspsr -F%s:D -b%s -E %s/%s.par -L%s -A -O %s -a PSRFITS -minram=6144 -cuda 1 %s_%s.hdr > dspsr_%sMHz.out ; if [ $$? -ne 0 ] ; then \\\n" % (dspsrchans,dspsrbins,TZPAR_PATH,psrname,dspsrT,arfilename,psrname,drxfreq[1],drxfreq[1])
-    arrules = arrules + "\tdspsr -F%s:D -b%s -E %s/%s.par -L%s -A -O %s -a PSRFITS -minram=6144 -cuda 0 %s_%s.hdr > dspsr_%sMHz.out ; if [ $$? -ne 0 ] ; then \\\n" % (dspsrchans,dspsrbins,TZPAR_PATH,psrname,dspsrT,arfilename,psrname,drxfreq[1],drxfreq[1])
-    arrules = arrules + "\tdspsr -F%s:D -b%s -E %s/%s.par -L%s -A -O %s -a PSRFITS -minram=6144 -t1 %s_%s.hdr > dspsr_%sMHz.out ; if [ $$? -ne 0 ] ; then \\\n" % (dspsrchans,dspsrbins,TZPAR_PATH,psrname,dspsrT,arfilename,psrname,drxfreq[1],drxfreq[1])
-    arrules = arrules + "\tdspsr -F%s:D -b%s -E %s/%s.par -L%s -A -O %s -a PSRFITS -minram=13312 -t1 %s_%s.hdr > dspsr_%sMHz.out ; fi ; fi ; fi; fi \n" % (dspsrchans,dspsrbins,TZPAR_PATH,psrname,dspsrT,arfilename,psrname,drxfreq[1],drxfreq[1])
+    arrules = arrules + dspsr_recipe("-F%s:D -b%s -E %s/%s.par -L%s -A -O %s -a PSRFITS" % (dspsrchans,dspsrbins,TZPAR_PATH,psrname,dspsrT,arfilename), "%s_%s.hdr" % (psrname,drxfreq[1]), "dspsr_%sMHz.out" % (drxfreq[1]))
     if dosinglepulse != "1":
         arrules = arrules + "\ttest -e $@ && rm $<\n\n"
     else:
@@ -210,11 +230,7 @@ for drxfile,beam,drxfreq in zip(drxfiles,drxbeams,drxfreqs):
         # 1024 again, matching the py3-cron-pipeline branch.
         spdspsrchans = 1024
         arrules = arrules + "%s.ar: %s_b%dt1.dat %s_%s.hdr %s.ar\n" % (arfilename,os.path.basename(drxfile),beam,psrname,drxfreq[0],prevarfilename)
-        arrules = arrules + "\tdspsr -F%s:D -b%s -E %s/%s.par -turns 1 -nsub 100 -O %s -a PSRFITS -minram=6144 -cuda 2 %s_%s.hdr > dspsr_singlepulse_%sMHz.out ; if [ $$? -ne 0 ] ; then \\\n" % (spdspsrchans,"1024",TZPAR_PATH,psrname,arfilename,psrname,drxfreq[0],drxfreq[0])
-        arrules = arrules + "\tdspsr -F%s:D -b%s -E %s/%s.par -turns 1 -nsub 100 -O %s -a PSRFITS -minram=6144 -cuda 1 %s_%s.hdr > dspsr_singlepulse_%sMHz.out ; if [ $$? -ne 0 ] ; then \\\n" % (spdspsrchans,"1024",TZPAR_PATH,psrname,arfilename,psrname,drxfreq[0],drxfreq[0])
-        arrules = arrules + "\tdspsr -F%s:D -b%s -E %s/%s.par -turns 1 -nsub 100 -O %s -a PSRFITS -minram=6144 -cuda 0 %s_%s.hdr > dspsr_singlepulse_%sMHz.out ; if [ $$? -ne 0 ] ; then \\\n" % (spdspsrchans,"1024",TZPAR_PATH,psrname,arfilename,psrname,drxfreq[0],drxfreq[0])
-        arrules = arrules + "\tdspsr -F%s:D -b%s -E %s/%s.par -turns 1 -nsub 100 -O %s -a PSRFITS -minram=6144 -t1 %s_%s.hdr > dspsr_singlepulse_%sMHz.out ; if [ $$? -ne 0 ] ; then \\\n" % (spdspsrchans,"1024",TZPAR_PATH,psrname,arfilename,psrname,drxfreq[0],drxfreq[0])
-        arrules = arrules + "\tdspsr -F%s:D -b%s -E %s/%s.par -turns 1 -nsub 100 -O %s -a PSRFITS -minram=13312 -t1 %s_%s.hdr > dspsr_singlepulse_%sMHz.out ; fi ; fi ; fi; fi \n" % (spdspsrchans,"1024",TZPAR_PATH,psrname,arfilename,psrname,drxfreq[0],drxfreq[0])
+        arrules = arrules + dspsr_recipe("-F%s:D -b%s -E %s/%s.par -turns 1 -nsub 100 -O %s -a PSRFITS" % (spdspsrchans,"1024",TZPAR_PATH,psrname,arfilename), "%s_%s.hdr" % (psrname,drxfreq[0]), "dspsr_singlepulse_%sMHz.out" % (drxfreq[0]))
         arrules = arrules + "\tpsrsh %s/median_6.psh %s_*.ar\n" % (SCRIPT_PATH, arfilename)
         arrules = arrules + "\tpam -e 64fchan --setnchn=64 %s_*.zz\n" % (arfilename)
         arrules = arrules + "\tpsradd -o %s.ar %s_*.64fchan\n" % (arfilename,arfilename)
@@ -227,11 +243,7 @@ for drxfile,beam,drxfreq in zip(drxfiles,drxbeams,drxfreqs):
             arfilename = "%d_%s_%sMHz%s_SP" % (mjd,psrname,drxfreq[1],scannum)
             prevarfilename = "%d_%s_%sMHz%s" % (mjd,psrname,drxfreq[1],scannum)
         arrules = arrules + "%s.ar: %s_b%dt2.dat %s_%s.hdr %s.ar\n" % (arfilename,os.path.basename(drxfile),beam,psrname,drxfreq[1],prevarfilename)
-        arrules = arrules + "\tdspsr -F%s:D -b%s -E %s/%s.par -turns 1 -nsub 100 -O %s -a PSRFITS -minram=6144 -cuda 2 %s_%s.hdr > dspsr_singlepulse_%sMHz.out ; if [ $$? -ne 0 ] ; then \\\n" % (spdspsrchans,"1024",TZPAR_PATH,psrname,arfilename,psrname,drxfreq[1],drxfreq[1])
-        arrules = arrules + "\tdspsr -F%s:D -b%s -E %s/%s.par -turns 1 -nsub 100 -O %s -a PSRFITS -minram=6144 -cuda 1 %s_%s.hdr > dspsr_singlepulse_%sMHz.out ; if [ $$? -ne 0 ] ; then \\\n" % (spdspsrchans,"1024",TZPAR_PATH,psrname,arfilename,psrname,drxfreq[1],drxfreq[1])
-        arrules = arrules + "\tdspsr -F%s:D -b%s -E %s/%s.par -turns 1 -nsub 100 -O %s -a PSRFITS -minram=6144 -cuda 0 %s_%s.hdr > dspsr_singlepulse_%sMHz.out ; if [ $$? -ne 0 ] ; then \\\n" % (spdspsrchans,"1024",TZPAR_PATH,psrname,arfilename,psrname,drxfreq[1],drxfreq[1])
-        arrules = arrules + "\tdspsr -F%s:D -b%s -E %s/%s.par -turns 1 -nsub 100 -O %s -a PSRFITS -minram=6144 -t1 %s_%s.hdr > dspsr_singlepulse_%sMHz.out ; if [ $$? -ne 0 ] ; then \\\n" % (spdspsrchans,"1024",TZPAR_PATH,psrname,arfilename,psrname,drxfreq[1],drxfreq[1])
-        arrules = arrules + "\tdspsr -F%s:D -b%s -E %s/%s.par -turns 1 -nsub 100 -O %s -a PSRFITS -minram=13312 -t1 %s_%s.hdr > dspsr_singlepulse_%sMHz.out ; fi ; fi ; fi; fi \n" % (spdspsrchans,"1024",TZPAR_PATH,psrname,arfilename,psrname,drxfreq[1],drxfreq[1])
+        arrules = arrules + dspsr_recipe("-F%s:D -b%s -E %s/%s.par -turns 1 -nsub 100 -O %s -a PSRFITS" % (spdspsrchans,"1024",TZPAR_PATH,psrname,arfilename), "%s_%s.hdr" % (psrname,drxfreq[1]), "dspsr_singlepulse_%sMHz.out" % (drxfreq[1]))
 
         arrules = arrules + "\tpsrsh %s/median_6.psh %s_*.ar\n" % (SCRIPT_PATH, arfilename)
         arrules = arrules + "\tpam -e 64fchan --setnchn=64 %s_*.zz\n" % (arfilename)
