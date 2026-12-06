@@ -121,6 +121,11 @@ the archive goes straight to the CPU. If the probe fails, the older fixed chain
 is used: GPU 2 → 1 → 0 → CPU with `-minram=6144`, then CPU with
 `-minram=13312`.
 
+The PSRFITS writer runs with `OMP_NUM_THREADS=8`. With the December 2026
+pulsar extension it keeps up with its reader at 8 threads, so the limit costs
+almost no time. It halves the writer's CPU use and keeps the load under make's
+`-l14`, so other steps can start alongside it.
+
 ### check_and_upload_results.py
 
 `check_and_upload_results.py <start_next 0|1>`, run from inside `<PSR>/<MJD>/`.
@@ -307,6 +312,7 @@ archive from before then were made with the old behaviour:
 | March 2021 – December 2026 | `create_ignore_chan.py` wrote a debug line (the channel count) at the top of every `.ignorechan` file. PRESTO reads only the first non-blank line of that file, so it ignored just the last channel instead of the band edges and RFI ranges. | Everything built with `-ignorechan`: rfifind masks and weights, `prepfold` `.pfd` files, `prepsubband` single-pulse and scattered-pulse searches |
 | At least July 2020 – December 2026 | `get_mask_percentage.py` had a syntax error and always failed, so single-pulse searches never used the rfifind mask. | Single-pulse search products (`_singlepulse.{ps,tgz}`) |
 | October 2024 – December 2026 | A Python 3 change turned the single-pulse channel test into a real comparison, so pulsars with `dspsrchans` below 1024 (512 for 21 pulsars) got 512-channel `_SP.ar` files. Before and after this period they get 1024. | `…_SP.ar` single-pulse archives |
+| August 2024 – December 2026 | The dspsr build installed in August 2024 (411c16da) wrote the par file's DM into the archive's RM: `get_rotation_measure()` read `DM` instead of `RM`. Only the header is wrong; the data were not Faraday-rotated (`RM_CORR` = 0). lwaucf2 ran an older dspsr until December 2026, and its archives have RM = 0. Fixed with a one-line patch in December 2026 (lwa-project/pulsar#22). | RM in the SUBINT header and HISTORY of `.ar` and `_SP.ar` files |
 
 ## Future Direction
 
