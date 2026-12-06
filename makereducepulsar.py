@@ -302,7 +302,7 @@ if combine == "1":
     fitsstamp = fitsstamp + "\n"
     fitsstamp = fitsstamp + "\t@rm -f fits.temp\n"
     fitsstamp = fitsstamp + "\t@touch fits.temp\n"
-    fitsstamp = fitsstamp + "\t-/usr/local/extensions/Pulsar/writePsrfits2DMulti.py --source=%s --ra=%s --dec=%s --nchan=%s --nsblk=%s --yes %s $^ > writepsrfits.out\n" % (psrname,ra,dec,writepsrnchan,writepsrnsblk,dm)
+    fitsstamp = fitsstamp + "\t-OMP_NUM_THREADS=8 /usr/local/extensions/Pulsar/writePsrfits2DMulti.py --source=%s --ra=%s --dec=%s --nchan=%s --nsblk=%s --yes %s $^ > writepsrfits.out\n" % (psrname,ra,dec,writepsrnchan,writepsrnsblk,dm)
     fitsstamp = fitsstamp + "\tpython3 %s/check_writepsrfits_result.py writepsrfits.out\n" % SCRIPT_PATH
     fitsstamp = fitsstamp + "\t@mv -f fits.temp $@\n\n"
 
@@ -348,7 +348,7 @@ else:
     fitsstamp = fitsstamp + "\n"
     fitsstamp = fitsstamp + "\t@rm -f fits.temp\n"
     fitsstamp = fitsstamp + "\t@touch fits.temp\n"
-    fitsstamp = fitsstamp + "\t-/usr/local/extensions/Pulsar/writePsrfits2D.py --source=%s --ra=%s --dec=%s --nchan=%s --nsblk=%s %s $^ > writepsrfits.out\n" % (psrname,ra,dec,writepsrnchan,writepsrnsblk,dm)
+    fitsstamp = fitsstamp + "\t-OMP_NUM_THREADS=8 /usr/local/extensions/Pulsar/writePsrfits2D.py --source=%s --ra=%s --dec=%s --nchan=%s --nsblk=%s %s $^ > writepsrfits.out\n" % (psrname,ra,dec,writepsrnchan,writepsrnsblk,dm)
     fitsstamp = fitsstamp + "\tpython3 %s/check_writepsrfits_result.py writepsrfits.out\n" % SCRIPT_PATH
     fitsstamp = fitsstamp + "\t@mv -f fits.temp $@\n\n"
     for i,beam in enumerate(drxbeams):
