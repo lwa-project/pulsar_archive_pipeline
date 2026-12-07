@@ -452,19 +452,27 @@ if searchsinglepulse == "1":
     for trialdm in np.arange(startdm,enddm,dmstep):
         sprules = sprules + " %%_DM%0.3f_singlepulse" % (trialdm)
     sprules = sprules + "\n"
-    sprules = sprules + "\tmkdir $@\n"
+    # Build in $@.tmp and rename it at the end, so a step that fails partway
+    # leaves no directory that make would take as finished.  Copying keeps the
+    # DM trial directories whole until the combined one is in place.
+    sprules = sprules + "\trm -rf $@ $@.tmp\n"
+    sprules = sprules + "\tmkdir $@.tmp\n"
     for trialdm in np.arange(startdm,enddm,dmstep):
-        sprules = sprules + "\tmv $*_DM%0.03f_singlepulse/* $@\n" % (trialdm)
-        sprules = sprules + "\trmdir $*_DM%0.03f_singlepulse\n" % (trialdm)
+        sprules = sprules + "\tcp -p $*_DM%0.03f_singlepulse/* $@.tmp\n" % (trialdm)
+    sprules = sprules + "\tmv $@.tmp $@\n"
+    for trialdm in np.arange(startdm,enddm,dmstep):
+        sprules = sprules + "\trm -rf $*_DM%0.03f_singlepulse\n" % (trialdm)
     sprules = sprules + "\n"
     for trialdm in np.arange(startdm,enddm,dmstep):
         sprules = sprules + "%%_DM%0.3f_singlepulse: %%_0001.fits %%_rfifind.mask %%.ignorechan\n" % (trialdm)
-        sprules = sprules + "\tmkdir $*_DM%0.3f_singlepulse\n" % (trialdm)
+        sprules = sprules + "\trm -rf $@ $@.tmp\n"
+        sprules = sprules + "\tmkdir $@.tmp\n"
         sprules = sprules + "\tpython3 %s/get_mask_percentage.py $*_rfifind.mask ; if [ $$? -ne 0 ] ; then \\\n" % SCRIPT_PATH
-        sprules = sprules + "\tprepsubband -lodm %0.3f -numdms 100 -dmstep 0.001 -dmprec 3 -ignorechan $*.ignorechan -nsub 256 -o $*_DM%0.3f_singlepulse/$* $*_0001.fits ; else \\\n" % (trialdm,trialdm)
-        sprules = sprules + "\tprepsubband -lodm %0.3f -numdms 100 -dmstep 0.001 -dmprec 3 -ignorechan $*.ignorechan -nsub 256 -o $*_DM%0.3f_singlepulse/$* $*_0001.fits -mask $*_rfifind.mask ; fi\n" % (trialdm,trialdm)
-        sprules = sprules + "\tpython3 %s/single_pulse_search.py -m 1 -b -p -g $*_DM%0.3f_singlepulse/*.dat\n" % (SCRIPT_PATH, trialdm)
-        sprules = sprules + "\trm $*_DM%0.3f_singlepulse/*.dat\n\n" % trialdm
+        sprules = sprules + "\tprepsubband -lodm %0.3f -numdms 100 -dmstep 0.001 -dmprec 3 -ignorechan $*.ignorechan -nsub 256 -o $@.tmp/$* $*_0001.fits ; else \\\n" % (trialdm)
+        sprules = sprules + "\tprepsubband -lodm %0.3f -numdms 100 -dmstep 0.001 -dmprec 3 -ignorechan $*.ignorechan -nsub 256 -o $@.tmp/$* $*_0001.fits -mask $*_rfifind.mask ; fi\n" % (trialdm)
+        sprules = sprules + "\tpython3 %s/single_pulse_search.py -m 1 -b -p -g $@.tmp/*.dat\n" % (SCRIPT_PATH)
+        sprules = sprules + "\trm $@.tmp/*.dat\n"
+        sprules = sprules + "\tmv $@.tmp $@\n\n"
 if searchscatteredpulse == "1":
     startdm=float(dm)-5.00
     enddm=float(dm)+5.00
@@ -479,18 +487,24 @@ if searchscatteredpulse == "1":
     for trialdm in np.arange(startdm,enddm,dmstep):
         sprules = sprules + " %%_DM%0.2f_scattersearch" % (trialdm)
     sprules = sprules + "\n"
-    sprules = sprules + "\tmkdir $@\n"
+    # Built in $@.tmp the same way as the single-pulse directories
+    sprules = sprules + "\trm -rf $@ $@.tmp\n"
+    sprules = sprules + "\tmkdir $@.tmp\n"
     for trialdm in np.arange(startdm,enddm,dmstep):
-        sprules = sprules + "\tmv $*_DM%0.02f_scattersearch/* $@\n" % (trialdm)
-        sprules = sprules + "\trmdir $*_DM%0.02f_scattersearch\n" % (trialdm)
+        sprules = sprules + "\tcp -p $*_DM%0.02f_scattersearch/* $@.tmp\n" % (trialdm)
+    sprules = sprules + "\tmv $@.tmp $@\n"
+    for trialdm in np.arange(startdm,enddm,dmstep):
+        sprules = sprules + "\trm -rf $*_DM%0.02f_scattersearch\n" % (trialdm)
     sprules = sprules + "\n"
     for trialdm in np.arange(startdm,enddm,dmstep):
         sprules = sprules + "%%_DM%0.2f_scattersearch: %%_0001.fits %%_rfifind.mask    %%.ignorechan\n" % (trialdm)
-        sprules = sprules + "\tmkdir $*_DM%0.2f_scattersearch\n" % (trialdm)
-        sprules = sprules + "\tprepsubband -lodm %0.2f -numdms 100 -dmstep 0.01 -nsub 512 -ignorechan $*.ignorechan -o $*_DM%0.2f_scattersearch/$* $*_0001.fits -mask $*_rfifind.mask\n" % (trialdm,trialdm)
-        sprules = sprules + "\tfor file in `ls $*_DM%0.2f_scattersearch/*.dat` ; \\\n" % trialdm
+        sprules = sprules + "\trm -rf $@ $@.tmp\n"
+        sprules = sprules + "\tmkdir $@.tmp\n"
+        sprules = sprules + "\tprepsubband -lodm %0.2f -numdms 100 -dmstep 0.01 -nsub 512 -ignorechan $*.ignorechan -o $@.tmp/$* $*_0001.fits -mask $*_rfifind.mask\n" % (trialdm)
+        sprules = sprules + "\tfor file in `ls $@.tmp/*.dat` ; \\\n"
         sprules = sprules + "\t\tdo python3 %s/crab_search.py $$file ; done\n" % SCRIPT_PATH
-        sprules = sprules + "\trm $*_DM%0.2f_scattersearch/*.dat\n\n" % trialdm
+        sprules = sprules + "\trm $@.tmp/*.dat\n"
+        sprules = sprules + "\tmv $@.tmp $@\n\n"
 
 
 intermediates = intermediates + "\n"
