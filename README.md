@@ -238,6 +238,12 @@ files and four `.dat` files.
 Many rules retry with different settings when a step fails. For example,
 `prepfold` is re-run with larger `-nsub` values.
 
+The Makefile sets `.DELETE_ON_ERROR`, so when a recipe fails, make deletes
+the file it was making. A partial output then can't pass for a finished one
+when make is run again. Recipes whose errors are ignored (the `-` lines, such as
+the PSRFITS writer and `prepdata`) keep their output, and make never deletes
+directories, such as the single-pulse search directories.
+
 Each `dspsr` run first asks [dspsr_minram.py](dspsr_minram.py) how much memory
 it needs. The script runs the same `dspsr` command on the CPU with a 1 MB limit,
 which stops during setup after a few seconds and reports the minimum, and works
