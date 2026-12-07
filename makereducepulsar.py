@@ -498,6 +498,9 @@ weights = weights + "\n"
 singlepulse = singlepulse + "\n"
 fits = fits + "\n"
 print(".DEFAULT_GOAL := all\n")
+# Remove the target of any recipe that fails, so a partial output isn't
+# taken as up to date when make is run again
+print(".DELETE_ON_ERROR:\n")
 print("export LSL_TELEMETRY_TAG = pulsar_pipeline\n")
 print(intermediates)
 if searchsinglepulse == "1" or searchscatteredpulse == "1":
