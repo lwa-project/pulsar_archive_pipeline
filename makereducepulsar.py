@@ -427,13 +427,17 @@ subrules = subrules + "\tpsrfits_subband -weights $*_rfifind.weights -o $*_subs 
 subrules = subrules + "\tpsrfits_subband -o $*_subs -nsub %d -dm %s -dstime %s $* > $*_subs.out; fi ; fi ; fi\n\n" % (nprepsub*2,dm,dstime)
 
 datrules = datrules + "%%_DM%s_topo_masked.dat: %%_0001.fits %%_rfifind.mask %%_DM%s_topo_unmasked.dat %%.ignorechan\n" % (dm,dm)
-datrules = datrules + "\t-prepdata -ncpus 2 -dm %s -mask $*_rfifind.mask -ignorechan $*.ignorechan -nobary -o $*_DM%s_topo_masked $<\n\n" % (dm,dm)
+datrules = datrules + "\t-prepdata -ncpus 2 -dm %s -mask $*_rfifind.mask -ignorechan $*.ignorechan -nobary -o $*_DM%s_topo_masked $<\n" % (dm,dm)
+datrules = datrules + "\tpython3 %s/check_prepdata_result.py $*_DM%s_topo_masked\n\n" % (SCRIPT_PATH,dm)
 datrules = datrules + "%%_DM%s_topo_unmasked.dat: %%_0001.fits %%.ignorechan\n" % dm
-datrules = datrules + "\t-prepdata -ncpus 2 -dm %s -ignorechan $*.ignorechan -nobary -o $*_DM%s_topo_unmasked $<\n\n" % (dm,dm)
+datrules = datrules + "\t-prepdata -ncpus 2 -dm %s -ignorechan $*.ignorechan -nobary -o $*_DM%s_topo_unmasked $<\n" % (dm,dm)
+datrules = datrules + "\tpython3 %s/check_prepdata_result.py $*_DM%s_topo_unmasked\n\n" % (SCRIPT_PATH,dm)
 datrules = datrules + "%_DM0.00_topo_masked.dat: %_0001.fits %_rfifind.mask\n"
-datrules = datrules + "\t-prepdata -ncpus 2 -dm 0.00 -mask $*_rfifind.mask -nobary -o $*_DM0.00_topo_masked $<\n\n"
+datrules = datrules + "\t-prepdata -ncpus 2 -dm 0.00 -mask $*_rfifind.mask -nobary -o $*_DM0.00_topo_masked $<\n"
+datrules = datrules + "\tpython3 %s/check_prepdata_result.py $*_DM0.00_topo_masked\n\n" % SCRIPT_PATH
 datrules = datrules + "%_DM0.00_topo_unmasked.dat: %_0001.fits %.ignorechan\n"
-datrules = datrules + "\t-prepdata -ncpus 2 -dm 0.00 -ignorechan $*.ignorechan -nobary -o $*_DM0.00_topo_unmasked $<\n\n"
+datrules = datrules + "\t-prepdata -ncpus 2 -dm 0.00 -ignorechan $*.ignorechan -nobary -o $*_DM0.00_topo_unmasked $<\n"
+datrules = datrules + "\tpython3 %s/check_prepdata_result.py $*_DM0.00_topo_unmasked\n\n" % SCRIPT_PATH
 if searchsinglepulse == "1":
     startdm=float(dm)-0.50
     enddm=float(dm)+0.50
