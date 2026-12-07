@@ -11,7 +11,7 @@ __version__ = "0.3"
 __all__ = ['DATA_PATH', 'DATABASE_PATH', 'DATABASE', 'PULSARS_DATABASE', 'SKIP_FILE',
            'TZPAR_PATH', 'SCRIPT_PATH', 'RDQ_PATH', 'PAUSED_PIDS_PATH', 'CORRELATOR_FLAG_PATHS',
            'ARCHIVE_HOST', 'ARCHIVE_PATH', 'REVIEW_PATH', 'NODES', 'LARGE_PULSARS', 'LARGE_NODES',
-           'MAX_SIZE_DIFF', 'MAX_JOB_SIZE', 'MIN_FILE_AGE',
+           'MAX_SIZE_DIFF', 'MAX_JOB_SIZE', 'MIN_FILE_AGE', 'MAX_RETRIES',
            'STATUSES', 'FAILED_STATUSES', 'VERDICTS',
            'connect', 'find_script_pids', 'exit_if_running',
            'get_pending_deletions', 'is_correlator_active', 'is_paused',
@@ -80,6 +80,10 @@ MAX_JOB_SIZE = 110 * 1024**3
 # complete
 MIN_FILE_AGE = 30 * 60
 
+# How many times reduce.py re-runs a failed make, in place, before marking the
+# job failed-r.  A re-run reuses everything the earlier runs finished.
+MAX_RETRIES = 3
+
 # Job statuses, in the order a job normally moves through them
 STATUSES = ['queued', 'reducing', 'reduced', 'completed', 'cleaned', 'hold', 'discarded']
 
@@ -111,7 +115,34 @@ def connect():
 
     conn = sqlite3.connect(DATABASE, timeout=60)
     conn.row_factory = sqlite3.Row
+    _upgrade(conn)
     return conn
+
+
+# Columns added to the jobs table since it was first created, with their
+# definitions
+_ADDED_COLUMNS = [('attempts', 'INTEGER NOT NULL DEFAULT 0')]
+
+
+def _upgrade(conn):
+    """
+    Add any columns that a database made by an older init_database.py lacks.
+    """
+
+    columns = [row['name'] for row in conn.execute("PRAGMA table_info(jobs)")]
+    if not columns:
+        # No jobs table yet (init_database.py hasn't been run)
+        return
+    for name, definition in _ADDED_COLUMNS:
+        if name in columns:
+            continue
+        try:
+            conn.execute("ALTER TABLE jobs ADD COLUMN %s %s" % (name, definition))
+            conn.commit()
+        except sqlite3.OperationalError as e:
+            # Another node may have just added it
+            if 'duplicate column' not in str(e):
+                raise
 
 
 def find_script_pids(filename):

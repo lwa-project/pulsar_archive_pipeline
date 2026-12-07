@@ -49,6 +49,7 @@ def collect(days):
                      'reason':  row['reason'],
                      'node':    row['node'],
                      'size':    row['size'],
+                     'retries': max(row['attempts'] - 1, 0),
                      'updated': iso(row['updated']),
                      'verdict': VERDICTS.get(row['status'], 'pending')})
 
@@ -88,11 +89,13 @@ def main(args):
                                        'job %s' % ','.join(str(j) for j in node['jobs']) if node['jobs'] else 'idle'))
         print("")
         print("Jobs:")
-        print("  %4s  %-12s %5s  %-8s  %-10s  %-8s  %-8s  %s" % ('ID', 'Pulsar', 'MJD', 'Mode', 'Status', 'Node', 'Verdict', 'Reason'))
+        print("  %4s  %-12s %5s  %-8s  %-10s  %-8s  %7s  %-8s  %s" % ('ID', 'Pulsar', 'MJD', 'Mode', 'Status', 'Node',
+                                                                    'Retries', 'Verdict', 'Reason'))
         for job in status['jobs']:
-            print("  %4i  %-12s %5i  %-8s  %-10s  %-8s  %-8s  %s" % (job['id'], job['psr'], job['mjd'], job['mode'],
-                                                                   job['status'], job['node'] or '', job['verdict'],
-                                                                   job['reason'] or ''))
+            print("  %4i  %-12s %5i  %-8s  %-10s  %-8s  %7s  %-8s  %s" % (job['id'], job['psr'], job['mjd'], job['mode'],
+                                                                        job['status'], job['node'] or '',
+                                                                        job['retries'] or '', job['verdict'],
+                                                                        job['reason'] or ''))
 
 
 if __name__ == "__main__":

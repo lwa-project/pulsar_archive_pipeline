@@ -40,7 +40,8 @@ The layout follows eLWA_job_manager: each stage is a separate script run by
                ┌──────────▼──────────┐
                │     reduce.py       │  On each node: write the Makefile with
                │ (reducing → reduced │  makereducepulsar.py, run make in the
-               │   or failed-r)      │  background, record how it ended
+               │   or failed-r)      │  background, re-run it in place if it
+               │                     │  fails, record how it ended
                └──────────┬──────────┘
                           │
                ┌──────────▼──────────┐
@@ -112,13 +113,18 @@ Suggested crontab for the `pulsar` user. `reduce.py` and `archive.py` go on
 
 ```crontab
 # every processing node (lwaucf1, 2, 3)
-*/10 * * * * python3 /home/pulsar/bin/reduce.py  >> /home/pulsar/logs/reduce-$(hostname).out 2>&1
-5,35 * * * * python3 /home/pulsar/bin/archive.py >> /home/pulsar/logs/archive-$(hostname).out 2>&1
+10 * * * * python3 /home/pulsar/bin/reduce.py  >> /home/pulsar/logs/reduce-$(hostname).out 2>&1
+40 * * * * python3 /home/pulsar/bin/archive.py >> /home/pulsar/logs/archive-$(hostname).out 2>&1
 
 # one node only
-0    * * * * python3 /home/pulsar/bin/discover.py >> /home/pulsar/logs/discover.out 2>&1
-# */10 * * * * python3 /home/pulsar/bin/report.py -u   # once OpScreen has a pulsar slot
+0  * * * * python3 /home/pulsar/bin/discover.py >> /home/pulsar/logs/discover.out 2>&1
+# 50 * * * * python3 /home/pulsar/bin/report.py -u   # once OpScreen has a pulsar slot
 ```
+
+Everything runs once an hour. A reduction takes about 10 hours, so checking
+more often gains little. The offsets let `reduce.py` pick up jobs that
+`discover.py` has just queued, and give `archive.py` the rest of the hour after
+a reduction finishes.
 
 `regulatejob.py` keeps its own entry, as documented in eLWA_job_manager.
 
@@ -152,7 +158,7 @@ the job's working directory on the node it ran on (see
 |--------|---------|-----------|
 | `hold` | Configuration is missing (pulsar not in `LWAPulsarsList.db`, no `.par` or `.hdr`), or set aside by hand | Add the missing configuration, then `update_status.py queued <id>` |
 | `failed-obs` | The raw data is unusable (beam files empty or very different in size) | Nothing to reduce. pulsar_monitoring should re-observe. Delete the raw data with `clean.py --include-failed-obs` once someone has looked |
-| `failed-r` | `make` failed. The reason names the failed target | Read that step's `*.out`, fix the problem, remove the job directory, then `update_status.py queued <id>` |
+| `failed-r` | `make` failed, and still failed after `MAX_RETRIES` re-runs. The reason names the failed target | Read that step's `*.out` and the `reducepulsar.out.<n>` of each run, fix the problem, remove the job directory, then `update_status.py queued <id>` |
 | `failed-v` | Outputs are missing or the directory is too big | Inspect the directory. Requeue, or fix and `update_status.py reduced <id>` |
 | `failed-a` | `rsync` to the archive failed (see `archive.err`) | Once the archive is reachable, `update_status.py reduced <id>` |
 
@@ -200,17 +206,28 @@ Pulsars listed in `database/PulsarProcessing.skip` are ignored.
 Runs on each node in `NODES` (`common.py`).
 
 1. Checks the job running on this node. If `make` has finished, it reads
-   `make.status`: `0` means `reduced`, anything else means `failed-r`, with the
-   failed target taken from `reducepulsar.out`. If `make` has disappeared without
-   writing a status (e.g. the node was restarted), the job is marked `failed-r`.
-2. If the node is idle and not claimed for eLWA correlation, it takes the oldest
+   `make.status`: `0` means `reduced`. Anything else, or a `make` that has
+   disappeared without writing a status (e.g. the node was restarted), is a
+   failure, with the failed target taken from `reducepulsar.out`.
+2. Re-runs a failed `make` in the same directory, up to `MAX_RETRIES` (3) times.
+   Make reuses every product that finished, so only the failed and unfinished
+   steps run again. The failed run's output is kept as `reducepulsar.out.<n>`,
+   and while a retry runs the job stays `reducing`, with the reason saying which
+   retry it's on. After the last retry fails, the job is marked `failed-r`.
+   - No retry starts while the node is correlating, or with `--no-start`. The
+     job waits, still holding the node, and is retried on a later run.
+   - If `make` disappeared but processes are still running in the job
+     directory, the job is marked `failed-r` without a retry, so two copies of
+     the reduction never run side by side.
+3. If the node is idle and not claimed for eLWA correlation, it takes the oldest
    queued job that fits on disk. `J0034-0534` and `J0459-0210` only run on
    `lwaucf1`–`3`. It then writes `Make_<PSR>.psr` with `makereducepulsar.py` and
    starts `make` detached from cron, with the reduction tools added to its
    environment (see [Cron Schedule](#cron-schedule)).
 
-It won't reuse an existing job directory. If a retry finds one, the job fails
-and asks for the directory to be checked and removed first.
+A newly started job won't reuse an existing job directory. If a requeued job
+finds one, the job fails and asks for the directory to be checked and removed
+first.
 
 ### makereducepulsar.py
 
@@ -332,6 +349,7 @@ once `OPSCREEN_SITE`/`OPSCREEN_SUBSYSTEM` are set in `report.py`.
         ├── make.pid                # PID of the background make
         ├── make.status             # make's exit status, written when it finishes
         ├── reducepulsar.out        # make output: start here when debugging
+        ├── reducepulsar.out.<n>    # output of earlier runs that failed and were retried
         ├── singlebeam              # present only for single-beam runs
         ├── drx2drxi_<n>.out
         ├── writepsrfits.out
@@ -359,6 +377,7 @@ git. Table `jobs`:
 | `node`, `workdir` | Where the job was reduced |
 | `status`, `reason` | Current status and why |
 | `size` | Size of the job directory in bytes (updated while it runs) |
+| `attempts` | How many times `make` has been started for the job (1 + retries). Reset by `update_status.py queued`. Older databases get this column automatically |
 | `created`, `updated` | Unix times: when the job was added and when its status last changed |
 
 ### database/LWAPulsarsList.db: per-pulsar processing settings
@@ -419,6 +438,7 @@ Everything is set in `common.py`:
 | `REDUCTION_ENV`, `REDUCTION_PATH`, `REDUCTION_LD_LIBRARY_PATH` | Environment added for `make`, so it finds PRESTO, DSPSR and the rest when run from cron |
 | `LARGE_PULSARS`, `LARGE_NODES` | Pulsars that need the bigger nodes |
 | `MAX_SIZE_DIFF`, `MAX_JOB_SIZE`, `MIN_FILE_AGE` | Thresholds described above |
+| `MAX_RETRIES` | How many times `reduce.py` re-runs a failed `make` before marking the job `failed-r` (3) |
 
 Other paths are hard-coded in the scripts themselves:
 - `/usr/local/extensions/Pulsar/` holds `drx2drxi.py`, `writePsrfits2D.py` and

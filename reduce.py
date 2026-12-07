@@ -2,8 +2,9 @@
 
 """
 Run on each processing node from cron.  Checks on the reduction running on
-this node, records whether it finished or failed, and starts the next queued
-observation when the node is free.
+this node, records whether it finished or failed, re-runs a failed make in
+place up to MAX_RETRIES times, and starts the next queued observation when the
+node is free.
 """
 
 import os
@@ -51,6 +52,22 @@ def pid_is_running(jobdir):
         return False
 
 
+def processes_in(jobdir):
+    """
+    Return the PIDs of any processes whose working directory is in jobdir.
+    """
+
+    import psutil
+
+    jobdir = os.path.realpath(jobdir)
+    pids = []
+    for proc in psutil.process_iter(['pid', 'cwd']):
+        cwd = proc.info['cwd']
+        if cwd is not None and (cwd == jobdir or cwd.startswith(jobdir + os.sep)):
+            pids.append(proc.pid)
+    return pids
+
+
 def set_status(conn, job, status, reason=None):
     conn.execute("UPDATE jobs SET status=?, reason=?, updated=? WHERE id=?",
                  (status, reason, time.time(), job['id']))
@@ -59,10 +76,11 @@ def set_status(conn, job, status, reason=None):
                                         '' if reason is None else ' - %s' % reason))
 
 
-def check_running(conn, hostname):
+def check_running(conn, hostname, config, may_retry=True):
     """
-    Update the jobs that are reducing on this node.  Returns the number that
-    are still running.
+    Update the jobs that are reducing on this node, re-running make for any
+    that failed and have retries left.  Returns the number of jobs that still
+    occupy the node: running, just restarted, or waiting for a retry.
     """
 
     running = 0
@@ -74,15 +92,80 @@ def check_running(conn, hostname):
                 exit_code = int(fh.read().strip() or -1)
             if exit_code == 0:
                 set_status(conn, job, 'reduced')
-            else:
-                set_status(conn, job, 'failed-r', describe_failure(jobdir, exit_code))
+                continue
+            failure = describe_failure(jobdir, exit_code)
         elif pid_is_running(jobdir):
             conn.execute("UPDATE jobs SET size=? WHERE id=?", (get_dir_size(jobdir), job['id']))
             conn.commit()
             running += 1
+            continue
         else:
-            set_status(conn, job, 'failed-r', "make stopped without recording a result (was the node restarted?)")
+            failure = "make stopped without recording a result (was the node restarted?)"
+            if processes_in(jobdir):
+                # Re-running make now would run two copies side by side
+                set_status(conn, job, 'failed-r', "%s, but processes are still running in %s" % (failure, jobdir))
+                continue
+
+        # Jobs started before the attempts column existed count as one run
+        retries = max(job['attempts'], 1) - 1
+        if retries >= MAX_RETRIES:
+            if retries > 0:
+                failure += " (after %i %s)" % (retries, 'retry' if retries == 1 else 'retries')
+            set_status(conn, job, 'failed-r', failure)
+            continue
+
+        running += 1
+        if not may_retry:
+            reason = "waiting to retry: %s" % failure
+            if job['reason'] != reason:
+                set_status(conn, job, 'reducing', reason)
+            continue
+        retry_job(conn, job, config, failure)
     return running
+
+
+def launch_make(jobdir, makefile, config):
+    """
+    Start make detached from cron.  Its PID goes in make.pid, and its exit
+    status in make.status when it finishes.
+    """
+
+    script = "( time make -j%i -l%i -f %s ) > reducepulsar.out 2>&1; echo $? > make.status" \
+             % (config['make_jobs'], config['make_load'], makefile)
+    proc = subprocess.Popen(['/bin/bash', '-c', script], cwd=jobdir, env=reduction_env(),
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            start_new_session=True)
+    with open(os.path.join(jobdir, 'make.pid'), 'w') as fh:
+        fh.write("%i\n" % proc.pid)
+
+
+def retry_job(conn, job, config, failure):
+    """
+    Re-run make in the job directory.  The Makefile's targets that finished
+    are reused, so only the steps that failed or never ran are redone.  The
+    failed run's output is kept as reducepulsar.out.<n>.
+    """
+
+    jobdir = job_dir(job)
+    makefile = "Make_%s.psr" % job['psr']
+    if not os.path.exists(os.path.join(jobdir, makefile)):
+        set_status(conn, job, 'failed-r', "%s; can't retry because %s is missing" % (failure, makefile))
+        return
+
+    attempt = max(job['attempts'], 1)
+    if os.path.exists(os.path.join(jobdir, 'reducepulsar.out')):
+        os.replace(os.path.join(jobdir, 'reducepulsar.out'),
+                   os.path.join(jobdir, 'reducepulsar.out.%i' % attempt))
+    for name in ('make.status', 'make.pid'):
+        try:
+            os.unlink(os.path.join(jobdir, name))
+        except FileNotFoundError:
+            pass
+
+    launch_make(jobdir, makefile, config)
+    conn.execute("UPDATE jobs SET attempts=? WHERE id=?", (attempt + 1, job['id']))
+    set_status(conn, job, 'reducing', "retry %i of %i after: %s (see reducepulsar.out.%i)" \
+               % (attempt, MAX_RETRIES, failure, attempt))
 
 
 def space_needed(job):
@@ -128,14 +211,9 @@ def start_job(conn, job, hostname, config):
     if job['mode'] == 'single':
         open(os.path.join(jobdir, 'singlebeam'), 'w').close()
 
-    # Run make detached from cron, recording its exit status when it finishes
-    script = "( time make -j%i -l%i -f %s ) > reducepulsar.out 2>&1; echo $? > make.status" \
-             % (config['make_jobs'], config['make_load'], makefile)
-    proc = subprocess.Popen(['/bin/bash', '-c', script], cwd=jobdir, env=reduction_env(),
-                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                            start_new_session=True)
-    with open(os.path.join(jobdir, 'make.pid'), 'w') as fh:
-        fh.write("%i\n" % proc.pid)
+    launch_make(jobdir, makefile, config)
+    conn.execute("UPDATE jobs SET attempts=1 WHERE id=?", (job['id'],))
+    conn.commit()
     print("Job %i (%s, MJD %i): started %s reduction in %s" % (job['id'], job['psr'], job['mjd'], job['mode'], jobdir))
     return True
 
@@ -148,13 +226,16 @@ def main(args):
         sys.exit(1)
     config = NODES[hostname]
 
+    # Neither retries nor new jobs start while the node is correlating
+    correlating = is_correlator_active(hostname)
+
     conn = connect()
-    running = check_running(conn, hostname)
+    running = check_running(conn, hostname, config, may_retry=not (args.no_start or correlating))
     if running > 0 or args.no_start:
         conn.close()
         return
 
-    if is_correlator_active(hostname):
+    if correlating:
         print("This node is in use for eLWA correlation, not starting anything new")
         conn.close()
         return
@@ -186,7 +267,7 @@ if __name__ == "__main__":
         formatter_class=argparse.ArgumentDefaultsHelpFormatter
         )
     parser.add_argument('-n', '--no-start', action='store_true',
-                        help='only check on running reductions; do not start a new one')
+                        help='only check on running reductions; do not start a new one or retry a failed one')
     parser.add_argument('-v', '--verbose', action='store_true',
                         help='explain why queued jobs are skipped')
     args = parser.parse_args()

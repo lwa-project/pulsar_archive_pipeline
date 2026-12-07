@@ -23,6 +23,7 @@ SCHEMA = """CREATE TABLE jobs (id      INTEGER PRIMARY KEY,
                                status  TEXT NOT NULL,
                                reason  TEXT,
                                size    INTEGER,
+                               attempts INTEGER NOT NULL DEFAULT 0,
                                created REAL NOT NULL,
                                updated REAL NOT NULL,
                                UNIQUE (file1))"""

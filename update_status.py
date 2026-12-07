@@ -41,8 +41,8 @@ def main(args):
                 continue
 
         if args.status == 'queued':
-            # Start over: forget where it ran before
-            conn.execute("UPDATE jobs SET status=?, reason=?, node=NULL, workdir=NULL, size=NULL, updated=? WHERE id=?",
+            # Start over: forget where it ran before and how often make was run
+            conn.execute("UPDATE jobs SET status=?, reason=?, node=NULL, workdir=NULL, size=NULL, attempts=0, updated=? WHERE id=?",
                          (args.status, args.reason, time.time(), job['id']))
         else:
             # 'reduced' keeps the node so archive.py retries on the node that did the reduction
