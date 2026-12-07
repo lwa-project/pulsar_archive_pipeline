@@ -168,7 +168,7 @@ undone.**
 | Script | Purpose |
 |--------|---------|
 | `check_drx2drxi_result.py` | Fails the step if `drx2drxi.py` processed less than 99% of the data |
-| `check_writepsrfits_result.py` | Fails the step if `writePsrfits2D` processed less than 99% of the data |
+| `check_writepsrfits_result.py` | Fails the step if `writePsrfits2D` processed less than 99% of the data, or if its log has no progress bar at all (a run that died before its first update) |
 | `create_ignore_chan.py` | Builds the list of channels for `rfifind`, `prepfold` and `prepsubband` to ignore (band edges, roll-off, known RFI). Calls PRESTO's `readfile`, so PRESTO's `bin/` must be on `PATH` |
 | `get_mask_percentage.py` | Fails if the rfifind mask zaps more than 40% of channels or intervals; used to decide whether single-pulse searches use the mask. Uses PRESTO's `presto.rfifind` module |
 | `median_6.psh` | `psrsh` median-zap script for single-pulse archives |
@@ -282,10 +282,6 @@ These need fixing before the pipeline can run reliably:
   - The error output of `makereducepulsar.py` is written into the Makefile
     along with its normal output, so any warning breaks the Makefile.
 - **`remove_from_processing_db.py`** only accepts a capital `Y`.
-- **The writePsrfits step can pass when it shouldn't.** The Makefile ignores
-  the exit status of `writePsrfits2D[Multi].py`, and
-  `check_writepsrfits_result.py` passes a log that has no progress bars in it.
-  A run that dies before its first progress update is treated as a success.
 - **Archives from late 2024 to December 2026 were made on the CPU.** Each
   archive was tried on GPU 2, GPU 1, GPU 0, then the CPU, and every GPU
   attempt failed:
