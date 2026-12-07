@@ -243,7 +243,8 @@ the file it was making. A partial output then can't pass for a finished one
 when make is run again. Some commands run with `-`, so make ignores their exit
 status. For `drx2drxi.py`, the PSRFITS writer and `prepdata`, a checker on the
 next line decides instead whether the step worked. Make never deletes
-directories, such as the single-pulse search directories.
+directories, so the single-pulse and scattered-pulse searches build each of
+theirs under a `.tmp` name and rename it only once it's complete.
 
 Each `dspsr` run first asks [dspsr_minram.py](dspsr_minram.py) how much memory
 it needs. The script runs the same `dspsr` command on the CPU with a 1 MB limit,
