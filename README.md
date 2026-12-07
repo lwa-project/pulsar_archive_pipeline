@@ -311,7 +311,7 @@ once `OPSCREEN_SITE`/`OPSCREEN_SUBSYSTEM` are set in `report.py`.
 | Script | Purpose |
 |--------|---------|
 | `check_drx2drxi_result.py` | Fails the step if `drx2drxi.py` processed less than 99% of the data |
-| `check_writepsrfits_result.py` | Fails the step if `writePsrfits2D` processed less than 99% of the data. It passes a log with no progress bars in it, and the Makefile ignores writePsrfits's exit status, so a run that dies before its first progress update isn't caught |
+| `check_writepsrfits_result.py` | Fails the step if `writePsrfits2D` processed less than 99% of the data, or if its log has no progress bar at all (a run that died before its first update) |
 | `create_ignore_chan.py` | Builds the list of channels for `rfifind`, `prepfold` and `prepsubband` to ignore (band edges, known RFI). Calls PRESTO's `readfile` |
 | `get_mask_percentage.py` | Fails if the rfifind mask zaps more than 40% of channels or intervals; the single-pulse search then runs without the mask |
 | `median_6.psh` | `psrsh` median-zap script for single-pulse archives |
@@ -447,10 +447,6 @@ Other paths are hard-coded in the scripts themselves:
   always fell back to the CPU. The memory probe described under
   [makereducepulsar.py](#makereducepulsarpy) replaced the fixed limits in
   December 2026.
-- **The writePsrfits step can pass when it shouldn't.** The Makefile ignores
-  the exit status of `writePsrfits2D[Multi].py`, and
-  `check_writepsrfits_result.py` passes a log that has no progress bars in it.
-  A run that dies before its first progress update is treated as a success.
 - **`dspsr_<freq>MHz.out` files are empty.** Only dspsr's standard output goes
   there. Its messages, including errors, go to standard error and end up in
   `reducepulsar.out`.
