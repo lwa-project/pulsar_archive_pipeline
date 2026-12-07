@@ -113,8 +113,9 @@ Many rules retry with different settings when a step fails. For example,
 
 The Makefile sets `.DELETE_ON_ERROR`, so when a recipe fails, make deletes
 the file it was making. A partial output then can't pass for a finished one
-when make is run again. Recipes whose errors are ignored (the `-` lines, such as
-the PSRFITS writer and `prepdata`) keep their output, and make never deletes
+when make is run again. Some commands run with `-`, so make ignores their exit
+status. For `drx2drxi.py`, the PSRFITS writer and `prepdata`, a checker on the
+next line decides instead whether the step worked. Make never deletes
 directories, such as the single-pulse search directories.
 
 Each `dspsr` run first asks [dspsr_minram.py](dspsr_minram.py) how much memory
@@ -169,6 +170,7 @@ undone.**
 |--------|---------|
 | `check_drx2drxi_result.py` | Fails the step if `drx2drxi.py` processed less than 99% of the data |
 | `check_writepsrfits_result.py` | Fails the step if `writePsrfits2D` processed less than 99% of the data, or if its log has no progress bar at all (a run that died before its first update) |
+| `check_prepdata_result.py` | Fails the step if a `prepdata` time series (`.dat`) isn't the length its `.inf` gives (a run that died partway) |
 | `create_ignore_chan.py` | Builds the list of channels for `rfifind`, `prepfold` and `prepsubband` to ignore (band edges, roll-off, known RFI). Calls PRESTO's `readfile`, so PRESTO's `bin/` must be on `PATH` |
 | `get_mask_percentage.py` | Fails if the rfifind mask zaps more than 40% of channels or intervals; used to decide whether single-pulse searches use the mask. Uses PRESTO's `presto.rfifind` module |
 | `median_6.psh` | `psrsh` median-zap script for single-pulse archives |
