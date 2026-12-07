@@ -51,22 +51,28 @@ The layout follows eLWA_job_manager: each stage is a separate script run by
                └──────────┬──────────┘
                           │
                ┌──────────▼──────────┐
-               │      clean.py       │  BY HAND: review problems, then queue
-               │ (cleaned/discarded) │  archived raw data for deletion
+               │      clean.py       │  On one node: queue the raw data of
+               │ (cleaned/discarded) │  jobs archived over a day ago for
+               │                     │  deletion; failures wait for a person
                └─────────────────────┘
 
   report.py runs independently and reports status (eventually to OpScreen).
 ```
 
-### Why clean.py is run by hand
+### Raw data cleanup
 
-This is deliberate. Raw data that hasn't been cleaned up fills the disk.
-`reduce.py` won't start a job that doesn't fit, and pulsar_monitoring schedules
-fewer observations when `recent_data` is low on space. So the pipeline can only
-run as fast as people review it, and problems don't get missed. `clean.py`
-starts with a review of everything that needs attention before it offers to
-delete anything. Look at the [review pages](#review-pages) before running
-it with `--yes`.
+Raw data that hasn't been cleaned up fills the disk. `reduce.py` won't start a
+job that doesn't fit, and pulsar_monitoring schedules fewer observations when
+`recent_data` is low on space. The pipeline is a continuous process, so a
+backlog slows everything down.
+
+`clean.py --auto` therefore runs from cron. It queues the raw data of each
+observation that has been in the archive for at least `RAW_RETENTION` (one
+day) for deletion. The day leaves time to reduce an observation again if a
+problem turns up. Raw data of jobs that failed or are on hold is never deleted
+automatically: it waits for someone to fix and requeue the job, or to delete it
+by hand. The review flags don't hold anything back. They're there to help spot
+problems, not to decide what's kept.
 
 ## Review Pages
 
@@ -118,6 +124,7 @@ Suggested crontab for the `pulsar` user. `reduce.py` and `archive.py` go on
 
 # one node only
 0  * * * * python3 /home/pulsar/bin/discover.py >> /home/pulsar/logs/discover.out 2>&1
+30 * * * * python3 /home/pulsar/bin/clean.py --auto >> /home/pulsar/logs/clean.out 2>&1
 # 50 * * * * python3 /home/pulsar/bin/report.py -u   # once OpScreen has a pulsar slot
 ```
 
@@ -146,7 +153,7 @@ running, so overlapping runs are safe. They also work fine when run by hand.
 ```
 python3 report.py                 # what's running, queued, failed, and what it means
 python3 clean.py                  # review problems + list raw data ready for deletion
-python3 clean.py --yes            # ...and queue that raw data for deletion
+python3 clean.py --yes            # ...and queue that raw data for deletion now
 python3 update_status.py queued 42 -r "fixed the par file"   # requeue job 42
 ```
 
@@ -295,9 +302,9 @@ Runs on each node and handles the `reduced` jobs on that node.
    doesn't stop archiving.
 4. `rsync`s `<MJD>/` to `lda10g.alliance.unm.edu:/FileStore/PulsarArchive/<PSR>/`.
 5. Removes the local job directory and marks the job `completed`. The raw data
-   stays until `clean.py` is run.
+   stays until `clean.py` deletes it.
 
-### clean.py (by hand)
+### clean.py
 
 Prints:
 - everything that needs attention (failures, held jobs, reductions running
@@ -306,8 +313,10 @@ Prints:
 - the raw data that could be deleted, after checking over SSH that each
   `completed` job really is in the archive.
 
-Nothing is deleted without `--yes`. With `--yes`, it queues those files with
-`rmrd -f` and marks the jobs `cleaned`. `--include-failed-obs` also deletes the
+Nothing is deleted without `--yes` or `--auto`. With `--yes`, it queues those
+files with `rmrd -f` and marks the jobs `cleaned`. `--auto` (for cron) does the
+same without asking, but only for jobs that have been `completed` for at least
+`RAW_RETENTION`. `--include-failed-obs` also deletes the
 raw data of failed observations and marks them `discarded`, which still means
 "re-observe" to the scheduler. `--job` limits it to particular jobs.
 
@@ -438,6 +447,7 @@ Everything is set in `common.py`:
 | `REDUCTION_ENV`, `REDUCTION_PATH`, `REDUCTION_LD_LIBRARY_PATH` | Environment added for `make`, so it finds PRESTO, DSPSR and the rest when run from cron |
 | `LARGE_PULSARS`, `LARGE_NODES` | Pulsars that need the bigger nodes |
 | `MAX_SIZE_DIFF`, `MAX_JOB_SIZE`, `MIN_FILE_AGE` | Thresholds described above |
+| `RAW_RETENTION` | How long `clean.py --auto` keeps raw data after an observation is archived (one day) |
 | `MAX_RETRIES` | How many times `reduce.py` re-runs a failed `make` before marking the job `failed-r` (3) |
 
 Other paths are hard-coded in the scripts themselves:

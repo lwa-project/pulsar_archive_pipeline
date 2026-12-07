@@ -11,7 +11,7 @@ __version__ = "0.3"
 __all__ = ['DATA_PATH', 'DATABASE_PATH', 'DATABASE', 'PULSARS_DATABASE', 'SKIP_FILE',
            'TZPAR_PATH', 'SCRIPT_PATH', 'RDQ_PATH', 'PAUSED_PIDS_PATH', 'CORRELATOR_FLAG_PATHS',
            'ARCHIVE_HOST', 'ARCHIVE_PATH', 'REVIEW_PATH', 'NODES', 'LARGE_PULSARS', 'LARGE_NODES',
-           'MAX_SIZE_DIFF', 'MAX_JOB_SIZE', 'MIN_FILE_AGE', 'MAX_RETRIES',
+           'MAX_SIZE_DIFF', 'MAX_JOB_SIZE', 'MIN_FILE_AGE', 'MAX_RETRIES', 'RAW_RETENTION',
            'STATUSES', 'FAILED_STATUSES', 'VERDICTS',
            'connect', 'find_script_pids', 'exit_if_running',
            'get_pending_deletions', 'is_correlator_active', 'is_paused',
@@ -83,6 +83,10 @@ MIN_FILE_AGE = 30 * 60
 # How many times reduce.py re-runs a failed make, in place, before marking the
 # job failed-r.  A re-run reuses everything the earlier runs finished.
 MAX_RETRIES = 3
+
+# How long (seconds) `clean.py --auto` keeps the raw data of an archived
+# observation before queuing it for deletion
+RAW_RETENTION = 1 * 86400
 
 # Job statuses, in the order a job normally moves through them
 STATUSES = ['queued', 'reducing', 'reduced', 'completed', 'cleaned', 'hold', 'discarded']

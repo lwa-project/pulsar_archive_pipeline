@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 
 """
-Review the state of the pipeline and, when asked, queue the raw data of
-archived observations for deletion.
+Review the state of the pipeline and queue the raw data of archived
+observations for deletion.
 
-This is run by hand on purpose.  Raw data that has not been cleaned up fills
-the disk, which stops new reductions and makes pulsar_monitoring schedule
-fewer observations.  That limits the pipeline to the amount of attention it
-gets, so problems are not missed.
+Run from cron with --auto, it queues the raw data of every observation that
+has been in the archive for at least RAW_RETENTION.  Run by hand, it lists
+what needs attention and what can be deleted, and deletes it with --yes.
+Raw data of failed or held jobs is never deleted automatically.
 """
 
 import os
@@ -87,6 +87,13 @@ def show_attention(conn):
 
 
 def main(args):
+    if args.auto:
+        if args.include_failed_obs:
+            print("--include-failed-obs can't be used with --auto; delete failed-obs data by hand")
+            sys.exit(2)
+        exit_if_running(__file__)
+        args.yes = True
+
     if not os.path.exists(DATABASE):
         print("Cannot find %s, run init_database.py first" % DATABASE)
         sys.exit(1)
@@ -102,6 +109,10 @@ def main(args):
     if args.job:
         query += " AND id IN (%s)" % ','.join('?'*len(args.job))
         params.extend(args.job)
+    if args.auto:
+        # Keep a window in which a problem can still be fixed by reducing again
+        query += " AND updated<?"
+        params.append(time.time() - RAW_RETENTION)
     jobs = conn.execute(query + " ORDER BY mjd, id", params).fetchall()
 
     archived = find_archived([job for job in jobs if job['status'] == 'completed'])
@@ -160,6 +171,8 @@ if __name__ == "__main__":
         )
     parser.add_argument('-y', '--yes', action='store_true',
                         help='actually queue the raw data for deletion')
+    parser.add_argument('-a', '--auto', action='store_true',
+                        help='for cron: queue the raw data of observations archived more than RAW_RETENTION ago, without asking')
     parser.add_argument('-j', '--job', type=int, nargs='+',
                         help='only consider these job IDs')
     parser.add_argument('--include-failed-obs', action='store_true',
