@@ -507,6 +507,10 @@ if searchscatteredpulse == "1":
         sprules = sprules + "\tmv $@.tmp $@\n\n"
 
 
+# Point at the station metadata bundles (the .tgz files next to the raw data)
+metarule = "station_metadata.txt: %s\n" % ' '.join(drxfiles)
+metarule = metarule + "\tpython3 %s/create_station_metadata.py $^ > $@\n" % SCRIPT_PATH
+
 intermediates = intermediates + "\n"
 ars = ars + "\n"
 dats = dats + "\n"
@@ -523,12 +527,13 @@ print("export LSL_TELEMETRY_TAG = pulsar_pipeline\n")
 print(intermediates)
 if searchsinglepulse == "1" or searchscatteredpulse == "1":
     if psrname == "J1005+3015":
-        print("all: fits masks weights subs dats singlepulse\n")
+        print("all: fits masks weights subs dats singlepulse station_metadata.txt\n")
     else:
-        print("all: fits masks weights pfds subs dats ar singlepulse\n")
+        print("all: fits masks weights pfds subs dats ar singlepulse station_metadata.txt\n")
 else:
-    print("all: fits masks weights pfds subs dats ar\n")
+    print("all: fits masks weights pfds subs dats ar station_metadata.txt\n")
 print(make)
+print(metarule)
 print(ars)
 print(fits)
 print(subs)
