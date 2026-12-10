@@ -254,6 +254,7 @@ order:
 | `dats` | `prepdata` | `_DM<dm>_topo_{masked,unmasked}.dat`, `_DM0.00_topo_{masked,unmasked}.dat` |
 | `ar` | `dspsr`, plus `psrsh median_6.psh`, `pam`, `psradd` for single-pulse archives | `<MJD>_<PSR>_<freq>MHz.ar` (and `…_SP.ar`) |
 | `singlepulse` | `prepsubband`, `single_pulse_search.py`, `crab_search.py`, `crab_plot.py` | `_singlepulse.{ps,tgz}`, `_scatteredsearch.ps`, `_scattersearch.tgz` |
+| `station_metadata.txt` | `create_station_metadata.py` | One file per observation, not per tuning: the station metadata bundle (`<project>_<session>.tgz`) for each raw file |
 
 When combining two beams, `combine_lwa2` merges all four tunings into
 `drx_<MJD>_<PSR>_0001.fits`, which gets its own mask, subband file, four `.pfd`
@@ -346,6 +347,7 @@ once `OPSCREEN_SITE`/`OPSCREEN_SUBSYSTEM` are set in `report.py`.
 | `median_6.psh` | `psrsh` median-zap script for single-pulse archives |
 | `single_pulse_search.py` | Local copy of PRESTO's single-pulse search |
 | `crab_search.py`, `crab_plot.py` | Scattered (giant) pulse search and plotting |
+| `create_station_metadata.py` | Writes `station_metadata.txt`, which names the station metadata bundle for each raw file. It matches each bundle by the raw file name in the bundle's `_metadata.txt`, and writes `not_found` instead of failing when there's no match. `--backfill` writes the same file for every MJD that still has bundles next to the raw data. Session numbers are sometimes reused, so the raw file name is the reliable key |
 
 ## Working Directory Layout
 
