@@ -164,7 +164,7 @@ for pulsardir in pulsardirs:
                     p.communicate()
                     print(hostname)
                     if hostname=="lwaucf3" or hostname=="lwaucf1" or hostname=="lwaucf2":
-                        cmd = "(time make -j6 -l14 -f %s &)" % makefilename 
+                        cmd = "(time make -j8 -l14 -f %s &)" % makefilename 
                         print(cmd)
                     else:
                         cmd = "(time make -j3 -l7 -f %s &)" % makefilename
@@ -227,7 +227,7 @@ for pulsardir in pulsardirs:
                         p.communicate()
                     print(hostname)
                     if hostname=="lwaucf3" or hostname=="lwaucf1" or hostname=="lwaucf2" or hostname=="lwaucf6":    
-                    	cmd = "(time make -j6 -l14 -f %s &)" % makefilename
+                    	cmd = "(time make -j8 -l14 -f %s &)" % makefilename
                     	print(cmd)
                     else:
                         cmd = "(time make -j3 -l7 -f %s &)" % makefilename
@@ -299,7 +299,7 @@ for pulsardir in pulsardirs:
                     p.communicate()
                     print(hostname)
                     if hostname=="lwaucf3" or hostname=="lwaucf1" or hostname=="lwaucf2":
-                        cmd = "(time make -j6 -l14 -f %s &)" % makefilename
+                        cmd = "(time make -j8 -l14 -f %s &)" % makefilename
                         print(cmd)
                     else:
                         cmd = "(time make -j3 -l7 -f %s &)" % makefilename

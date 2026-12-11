@@ -83,7 +83,7 @@ working directory. A two-beam observation is a pair of files with consecutive
 If one beam file is missing or empty, the observation is processed as a single
 beam (a `singlebeam` marker file is created). Otherwise both beams are combined.
 The script writes the Makefile with `makereducepulsar.py` and starts
-`make -j6` (big nodes) or `make -j3` in the background.
+`make -j8` (big nodes) or `make -j3` in the background.
 
 ### makereducepulsar.py
 

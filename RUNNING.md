@@ -60,7 +60,7 @@ job started any other way, for example by passing a command straight to `ssh`,
 fails at `create_ignore_chan.py` (see [Common failures](#common-failures)). To
 start a job from a non-interactive session, wrap it:
 ```
-setsid bash -lic "cd /data/local/pulsar/<PSR>/<MJD> && (time make -j6 -l14 -f Make_<PSR>.psr) > reducepulsar.out 2>&1" < /dev/null > /dev/null 2>&1 &
+setsid bash -lic "cd /data/local/pulsar/<PSR>/<MJD> && (time make -j8 -l14 -f Make_<PSR>.psr) > reducepulsar.out 2>&1" < /dev/null > /dev/null 2>&1 &
 ```
 
 1. **Start a job.** On a processing node:
@@ -158,7 +158,7 @@ login shell, in `/data/local/pulsar/<PSR>/<MJD>/`:
    job also needs an empty `singlebeam` file in the directory.
 2. Start `make` in the background:
    ```
-   (time make -j6 -l14 -f Make_<PSR>.psr &) > reducepulsar.out 2>&1
+   (time make -j8 -l14 -f Make_<PSR>.psr &) > reducepulsar.out 2>&1
    ```
 
 When `make` fails, it deletes the intermediate `.dat` files from `drx2drxi.py`,
