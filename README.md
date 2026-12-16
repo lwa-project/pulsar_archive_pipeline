@@ -148,6 +148,15 @@ commits made there stay on the cluster.
 Every cron script exits right away if another copy of itself is already
 running, so overlapping runs are safe. They also work fine when run by hand.
 
+Several nodes, and people running `update_status.py`, change the job database
+at the same time. Every change to a job, together with the check of the job's
+state that it depends on, is made while holding an explicit lock: `job_lock()`
+in `common.py`, a POSIX lock on `database/pipeline.lock`. The NFS lock manager
+enforces it across the nodes. A status change is only made if the job still
+has the status it was read with. For example, two nodes can't both claim the
+same queued job, and a status set by hand isn't overwritten by a cron script
+that read the job earlier.
+
 ## Day-to-Day Operation
 
 ```

@@ -24,14 +24,6 @@ EXPECTED = {'single':   ((2, 4), 2, 8),
             'combined': ((4, 8), 5, 20)}
 
 
-def set_status(conn, job, status, reason=None):
-    conn.execute("UPDATE jobs SET status=?, reason=?, updated=? WHERE id=?",
-                 (status, reason, time.time(), job['id']))
-    conn.commit()
-    print("Job %i (%s, MJD %i): %s%s" % (job['id'], job['psr'], job['mjd'], status,
-                                        '' if reason is None else ' - %s' % reason))
-
-
 def validate(job, jobdir):
     """
     Check that the reduction produced the expected outputs.  Returns None if
@@ -86,8 +78,9 @@ def main(args):
 
         remove_intermediates(jobdir)
         size = get_dir_size(jobdir)
-        conn.execute("UPDATE jobs SET size=? WHERE id=?", (size, job['id']))
-        conn.commit()
+        with job_lock():
+            conn.execute("UPDATE jobs SET size=? WHERE id=?", (size, job['id']))
+            conn.commit()
         if size > MAX_JOB_SIZE:
             set_status(conn, job, 'failed-v', "job directory is %s after cleanup, larger than expected" % format_size(size))
             continue
@@ -114,13 +107,16 @@ def main(args):
             continue
 
         # The products are in the archive; the local copy is no longer needed.
-        # The raw data stay until someone runs clean.py.
+        # The raw data stay until someone runs clean.py.  Mark the job first,
+        # so that a job that was changed by hand during the copy keeps its
+        # directory.
+        if not set_status(conn, job, 'completed'):
+            continue
         shutil.rmtree(jobdir, ignore_errors=True)
         try:
             os.rmdir(pulsardir)
         except OSError:
             pass
-        set_status(conn, job, 'completed')
     conn.close()
 
 

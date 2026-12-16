@@ -1,6 +1,7 @@
 # State
 database/PulsarProcessing.db
 database/pipeline.db
+database/pipeline.lock
 
 # Byte-compiled / optimized / DLL files
 __pycache__/

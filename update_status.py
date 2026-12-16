@@ -40,16 +40,21 @@ def main(args):
                 print("  skipping")
                 continue
 
+        # The change is only made if the job still has the status shown above.
+        # A cron script may have moved it on while the question was waiting
+        # for an answer.
         if args.status == 'queued':
             # Start over: forget where it ran before and how often make was run
-            conn.execute("UPDATE jobs SET status=?, reason=?, node=NULL, workdir=NULL, size=NULL, attempts=0, updated=? WHERE id=?",
-                         (args.status, args.reason, time.time(), job['id']))
+            changed = set_status(conn, job, args.status, args.reason, quiet=True,
+                                 node=None, workdir=None, size=None, attempts=0)
         else:
             # 'reduced' keeps the node so archive.py retries on the node that did the reduction
-            conn.execute("UPDATE jobs SET status=?, reason=?, updated=? WHERE id=?",
-                         (args.status, args.reason, time.time(), job['id']))
-        conn.commit()
-        print("  updated")
+            changed = set_status(conn, job, args.status, args.reason, quiet=True)
+        if changed:
+            print("  updated")
+        else:
+            now = conn.execute("SELECT status FROM jobs WHERE id=?", (job['id'],)).fetchone()
+            print("  not updated: the job changed to '%s' in the meantime; check it and try again" % now['status'])
     conn.close()
 
 

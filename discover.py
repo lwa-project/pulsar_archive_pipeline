@@ -151,10 +151,18 @@ def main(args):
                 elif not os.path.exists(os.path.join(TZPAR_PATH, 'hdr', psr+'.hdr')):
                     status, reason = 'hold', "tzpar/hdr/%s.hdr is missing" % psr
 
-            conn.execute("""INSERT INTO jobs (psr, mjd, file1, file2, mode, status, reason, created, updated)
-                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                         (psr, mjd, file1, file2, mode, status, reason, now, now))
-            conn.commit()
+            # Check again under the lock, in case another copy of discover.py
+            # (e.g. one run by hand) added the observation in the meantime.
+            # file1 is also UNIQUE in the database.
+            with job_lock():
+                if conn.execute("SELECT id FROM jobs WHERE file1 IN (%s) OR file2 IN (%s)" \
+                                % (','.join('?'*len(files)), ','.join('?'*len(files))),
+                                files+files).fetchone() is not None:
+                    continue
+                conn.execute("""INSERT INTO jobs (psr, mjd, file1, file2, mode, status, reason, created, updated)
+                                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                             (psr, mjd, file1, file2, mode, status, reason, now, now))
+                conn.commit()
             print("%s: added as %s %s%s" % (label, mode, status, '' if reason is None else ' (%s)' % reason))
     conn.close()
 

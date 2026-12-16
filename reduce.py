@@ -68,14 +68,6 @@ def processes_in(jobdir):
     return pids
 
 
-def set_status(conn, job, status, reason=None):
-    conn.execute("UPDATE jobs SET status=?, reason=?, updated=? WHERE id=?",
-                 (status, reason, time.time(), job['id']))
-    conn.commit()
-    print("Job %i (%s, MJD %i): %s%s" % (job['id'], job['psr'], job['mjd'], status,
-                                        '' if reason is None else ' - %s' % reason))
-
-
 def check_running(conn, hostname, config, may_retry=True):
     """
     Update the jobs that are reducing on this node, re-running make for any
@@ -95,8 +87,10 @@ def check_running(conn, hostname, config, may_retry=True):
                 continue
             failure = describe_failure(jobdir, exit_code)
         elif pid_is_running(jobdir):
-            conn.execute("UPDATE jobs SET size=? WHERE id=?", (get_dir_size(jobdir), job['id']))
-            conn.commit()
+            size = get_dir_size(jobdir)
+            with job_lock():
+                conn.execute("UPDATE jobs SET size=? WHERE id=?", (size, job['id']))
+                conn.commit()
             running += 1
             continue
         else:
@@ -152,7 +146,15 @@ def retry_job(conn, job, config, failure):
         set_status(conn, job, 'failed-r', "%s; can't retry because %s is missing" % (failure, makefile))
         return
 
+    # Record the retry before starting it.  If the job was changed in the
+    # meantime (it can't be by hand while it's reducing, but check anyway),
+    # leave it alone.
     attempt = max(job['attempts'], 1)
+    if not set_status(conn, job, 'reducing',
+                      "retry %i of %i after: %s (see reducepulsar.out.%i)" % (attempt, MAX_RETRIES, failure, attempt),
+                      attempts=attempt + 1):
+        return
+
     if os.path.exists(os.path.join(jobdir, 'reducepulsar.out')):
         os.replace(os.path.join(jobdir, 'reducepulsar.out'),
                    os.path.join(jobdir, 'reducepulsar.out.%i' % attempt))
@@ -163,9 +165,6 @@ def retry_job(conn, job, config, failure):
             pass
 
     launch_make(jobdir, makefile, config)
-    conn.execute("UPDATE jobs SET attempts=? WHERE id=?", (attempt + 1, job['id']))
-    set_status(conn, job, 'reducing', "retry %i of %i after: %s (see reducepulsar.out.%i)" \
-               % (attempt, MAX_RETRIES, failure, attempt))
 
 
 def space_needed(job):
@@ -181,12 +180,11 @@ def start_job(conn, job, hostname, config):
     Returns True if the job was started.
     """
 
+    # Claim the job.  This only succeeds if it's still queued, so if two
+    # nodes try at once, only one of them gets it.
     workdir = config['workdir']
-    cur = conn.execute("UPDATE jobs SET status='reducing', node=?, workdir=?, updated=? WHERE id=? AND status='queued'",
-                       (hostname, workdir, time.time(), job['id']))
-    conn.commit()
-    if cur.rowcount == 0:
-        # Another node got to it first
+    if not set_status(conn, job, 'reducing', expect='queued', quiet=True, node=hostname, workdir=workdir):
+        # Another node got to it first, or it was changed by hand
         return False
     job = conn.execute("SELECT * FROM jobs WHERE id=?", (job['id'],)).fetchone()
 
@@ -212,8 +210,9 @@ def start_job(conn, job, hostname, config):
         open(os.path.join(jobdir, 'singlebeam'), 'w').close()
 
     launch_make(jobdir, makefile, config)
-    conn.execute("UPDATE jobs SET attempts=1 WHERE id=?", (job['id'],))
-    conn.commit()
+    with job_lock():
+        conn.execute("UPDATE jobs SET attempts=1 WHERE id=?", (job['id'],))
+        conn.commit()
     print("Job %i (%s, MJD %i): started %s reduction in %s" % (job['id'], job['psr'], job['mjd'], job['mode'], jobdir))
     return True
 

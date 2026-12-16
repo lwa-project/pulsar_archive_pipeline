@@ -4,7 +4,10 @@ Common configuration and helpers for the LWA pulsar archive pipeline.
 
 import os
 import glob
+import time
+import fcntl
 import sqlite3
+import contextlib
 from socket import gethostname
 
 __version__ = "0.3"
@@ -12,8 +15,8 @@ __all__ = ['DATA_PATH', 'DATABASE_PATH', 'DATABASE', 'PULSARS_DATABASE', 'SKIP_F
            'TZPAR_PATH', 'SCRIPT_PATH', 'RDQ_PATH', 'PAUSED_PIDS_PATH', 'CORRELATOR_FLAG_PATHS',
            'ARCHIVE_HOST', 'ARCHIVE_PATH', 'REVIEW_PATH', 'NODES', 'LARGE_PULSARS', 'LARGE_NODES',
            'MAX_SIZE_DIFF', 'MAX_JOB_SIZE', 'MIN_FILE_AGE', 'MAX_RETRIES', 'RAW_RETENTION',
-           'STATUSES', 'FAILED_STATUSES', 'VERDICTS',
-           'connect', 'find_script_pids', 'exit_if_running',
+           'STATUSES', 'FAILED_STATUSES', 'VERDICTS', 'JOB_LOCK',
+           'connect', 'job_lock', 'set_status', 'find_script_pids', 'exit_if_running',
            'get_pending_deletions', 'is_correlator_active', 'is_paused',
            'get_dir_size', 'format_size', 'job_dir', 'reduction_env']
 
@@ -28,6 +31,9 @@ DATABASE_PATH = os.path.join(_BASE_PATH, "database")
 DATABASE = os.path.join(DATABASE_PATH, "pipeline.db")           # job tracking; not in git
 PULSARS_DATABASE = os.path.join(DATABASE_PATH, "LWAPulsarsList.db")  # per-pulsar settings
 SKIP_FILE = os.path.join(DATABASE_PATH, "PulsarProcessing.skip")
+
+# Lock file guarding changes to the job database (see job_lock()); not in git
+JOB_LOCK = os.path.join(DATABASE_PATH, "pipeline.lock")
 
 TZPAR_PATH = os.path.join(_BASE_PATH, "tzpar")
 SCRIPT_PATH = _BASE_PATH
@@ -114,13 +120,97 @@ VERDICTS = {'queued':     'pending',
 def connect():
     """
     Open the job database.  It lives on the shared /home and is used from
-    several nodes, so wait for locks instead of failing right away.
+    several nodes.  Changes to jobs are coordinated with job_lock(); the
+    timeout only covers SQLite's own short internal locks.
     """
 
     conn = sqlite3.connect(DATABASE, timeout=60)
     conn.row_factory = sqlite3.Row
-    _upgrade(conn)
+    with job_lock():
+        _upgrade(conn)
     return conn
+
+
+@contextlib.contextmanager
+def job_lock(timeout=300):
+    """
+    Hold the pipeline's job lock for the duration of a with block.
+
+    The cron scripts run on several nodes at once, and people run
+    update_status.py by hand, all against one database.  Every change to a
+    job, together with the check of the job's state that the change depends
+    on, happens inside this lock.  That way two processes can't act on the
+    same state: two nodes can't both claim a queued job, and a status set by
+    hand can't be overwritten by a cron script that read the job earlier.
+
+    The lock is a POSIX (fcntl) lock on JOB_LOCK.  That file is on the shared
+    NFS /home, so the NFS lock manager on the file server enforces the lock
+    across the nodes.  Hold it only briefly: never across make, rsync or
+    anything else slow.  Raises TimeoutError if the lock isn't free within
+    `timeout` seconds.
+
+    The lock is not reentrant.  POSIX locks belong to the process, so taking
+    it again inside a with block succeeds at once, and the inner release
+    drops the outer lock too.  Inside a with block, don't call connect() or
+    set_status(), which take the lock themselves; use conn.execute()
+    directly.
+    """
+
+    with open(JOB_LOCK, 'a') as fh:
+        deadline = time.time() + timeout
+        while True:
+            try:
+                fcntl.lockf(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.time() > deadline:
+                    raise TimeoutError("could not get the job lock (%s) within %i s" % (JOB_LOCK, timeout))
+                time.sleep(0.5)
+        try:
+            yield
+        finally:
+            fcntl.lockf(fh, fcntl.LOCK_UN)
+
+
+def set_status(conn, job, status, reason=None, expect=None, quiet=False, **columns):
+    """
+    Change a job's status and reason, plus any other columns given as
+    keyword arguments, under the job lock.
+
+    `expect` is the status, or list of statuses, the job must still have for
+    the change to be made.  It defaults to the status in `job`, which is the
+    state the caller based its decision on.  If the job has changed since
+    then, for example because someone changed it by hand, nothing is written
+    and False is returned.  Returns True if the change was made.  `quiet`
+    suppresses the message saying what happened.
+    """
+
+    if expect is None:
+        expect = [job['status']]
+    elif isinstance(expect, str):
+        expect = [expect]
+
+    sets = ['status=?', 'reason=?', 'updated=?']
+    params = [status, reason, time.time()]
+    for name, value in columns.items():
+        sets.append('%s=?' % name)
+        params.append(value)
+    params.append(job['id'])
+    params.extend(expect)
+
+    with job_lock():
+        cur = conn.execute("UPDATE jobs SET %s WHERE id=? AND status IN (%s)" \
+                           % (', '.join(sets), ','.join('?'*len(expect))), params)
+        conn.commit()
+
+    label = "Job %i (%s, MJD %i)" % (job['id'], job['psr'], job['mjd'])
+    if cur.rowcount == 0:
+        if not quiet:
+            print("%s: not changed to %s, its status is no longer %s" % (label, status, ' or '.join(expect)))
+        return False
+    if not quiet:
+        print("%s: %s%s" % (label, status, '' if reason is None else ' - %s' % reason))
+    return True
 
 
 # Columns added to the jobs table since it was first created, with their

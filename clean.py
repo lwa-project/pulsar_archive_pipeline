@@ -147,15 +147,25 @@ def main(args):
         return
 
     for job in ready:
-        ok = True
-        for f in raw_files(job):
-            if os.path.exists(f):
-                ok &= (subprocess.call([RMRD, '-f', f]) == 0)
+        # Hold the job lock from the check to the status change, so that the
+        # job can't be requeued by hand while its raw data is being queued for
+        # deletion.  rmrd only adds the files to a queue, so this is quick.
+        with job_lock():
+            current = conn.execute("SELECT status FROM jobs WHERE id=?", (job['id'],)).fetchone()
+            if current is None or current['status'] != job['status']:
+                print("Job %i: its status changed to %s, leaving it alone" \
+                      % (job['id'], None if current is None else current['status']))
+                continue
+            ok = True
+            for f in raw_files(job):
+                if os.path.exists(f):
+                    ok &= (subprocess.call([RMRD, '-f', f]) == 0)
+            if ok:
+                # A failed observation stays a failure as far as pulsar_monitoring is concerned
+                new_status = 'discarded' if job['status'] == 'failed-obs' else 'cleaned'
+                conn.execute("UPDATE jobs SET status=?, updated=? WHERE id=?", (new_status, time.time(), job['id']))
+                conn.commit()
         if ok:
-            # A failed observation stays a failure as far as pulsar_monitoring is concerned
-            new_status = 'discarded' if job['status'] == 'failed-obs' else 'cleaned'
-            conn.execute("UPDATE jobs SET status=?, updated=? WHERE id=?", (new_status, time.time(), job['id']))
-            conn.commit()
             review.remove_review(job)
             print("Job %i: raw data queued for deletion" % job['id'])
         else:
