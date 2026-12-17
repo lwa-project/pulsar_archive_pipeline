@@ -21,6 +21,7 @@ from datetime import datetime, timezone
 
 from common import *
 import review
+import discover
 
 
 # How often the status page reloads itself in a browser (seconds).  The page
@@ -190,6 +191,33 @@ def read_progress():
     return progress
 
 
+def find_arriving(conn):
+    """
+    Return the observations in DATA_PATH that discover.py is still waiting
+    on because their files are being copied in.
+    """
+
+    arriving = []
+    for psr, mjd, files, state, job in discover.scan(conn):
+        if state != 'arriving':
+            continue
+        sizes, mtimes = [], []
+        for f in files:
+            try:
+                st = os.stat(f)
+                sizes.append(st.st_size)
+                mtimes.append(st.st_mtime)
+            except OSError:
+                pass
+        arriving.append({'psr':      psr,
+                         'mjd':      mjd,
+                         'files':    [os.path.basename(f) for f in files],
+                         'size':     sum(sizes),
+                         'readable': all(os.access(f, os.R_OK) for f in files),
+                         'modified': iso(max(mtimes)) if mtimes else None})
+    return arriving
+
+
 def collect(days):
     """
     Return the status of the nodes and of every job that is still in progress
@@ -201,6 +229,12 @@ def collect(days):
                             WHERE updated>? OR status IN ('queued', 'reducing', 'reduced', 'hold')
                                OR status LIKE 'failed-%'
                             ORDER BY mjd, id""", (time.time() - days*86400,)).fetchall()
+    try:
+        arriving = find_arriving(conn)
+    except Exception as e:
+        # The raw data area is on the network; don't let it stop the report.
+        print("Could not scan %s: %s" % (DATA_PATH, e))
+        arriving = []
     conn.close()
     progress = read_progress()
 
@@ -234,7 +268,7 @@ def collect(days):
                       'jobs':       [j['id'] for j in current],
                       'pulsars':    [j['psr'] for j in current]})
 
-    return {'generated': iso(time.time()), 'nodes': nodes, 'jobs': jobs}
+    return {'generated': iso(time.time()), 'nodes': nodes, 'jobs': jobs, 'arriving': arriving}
 
 
 # Styling follows the LWA OpScreen pages (colors, cards, status cells, and the
@@ -521,7 +555,8 @@ def render(status):
                "document.getElementById('age').textContent=Math.round(age/60)+' minutes';}</script>"
                % (e(status['generated']), STALE_AFTER))
 
-    summary = [("Reducing", len(running), 'booting'), ("Queued", len(queued), ''),
+    arriving = status.get('arriving', [])
+    summary = [("Reducing", len(running), 'booting'), ("Queued", len(queued), ''), ("Arriving", len(arriving), ''),
                ("Needs attention", len(attention), 'error' if attention else ''),
                ("Finished, %i days" % status['days'], len(finished), 'normal' if finished else '')]
     body = ["<div class='summary'>"]
@@ -530,7 +565,6 @@ def render(status):
     body.append("</div>")
     out += _card("Overview", None, body)
 
-    by_id = {j['id']: j.get('progress') for j in jobs}
     body = ["<table><tr><th>Node</th><th>State</th><th>Reducing</th></tr>"]
     for node in status['nodes']:
         if node['correlator']:
@@ -539,12 +573,8 @@ def render(status):
             state, cls = 'up', 'normal'
         if node['paused']:
             state, cls = state + ', reduction paused', 'warning'
-        if node['jobs']:
-            names = []
-            for job_id, psr in zip(node['jobs'], node['pulsars']):
-                pct = _pct(by_id.get(job_id))
-                names.append(e(psr) + ('' if pct is None else ' (%.0f%%)' % pct))
-            current = ', '.join(names)
+        if node['pulsars']:
+            current = ', '.join(e(psr) for psr in node['pulsars'])
         else:
             current = "<span class='muted'>idle</span>"
         body.append("<tr><td>%s</td><td class='%s'>%s</td><td>%s</td></tr>" % (e(node['node']), cls, e(state), current))
@@ -562,6 +592,22 @@ def render(status):
                                                     'retries', 'started', 'checked', 'reason')) if running else ["<p class='muted'>Nothing is being reduced.</p>"])
     out += _card("Queued", len(queued),
                  _job_table(queued, ('queue', 'psr', 'mjd', 'mode', 'queued', 'reason')) if queued else ["<p class='muted'>The queue is empty.</p>"])
+    if arriving:
+        body = ["<p>Raw data still being copied in. <code>discover.py</code> queues an observation once its "
+                "files are readable and have been unchanged for %i minutes.</p>" % (MIN_FILE_AGE // 60),
+                "<table><tr><th>Pulsar</th><th class='n'>MJD</th><th class='n'>Files</th><th class='n'>Size</th>"
+                "<th>Last changed</th><th>Note</th></tr>"]
+        for a in arriving:
+            note = '' if a.get('readable', True) else 'not readable by the pipeline yet'
+            body.append("<tr><td>%s</td><td class='n'>%i</td><td class='n' title='%s'>%i</td><td class='n'>%s</td><td>%s</td>"
+                        "<td class='reason'>%s</td></tr>"
+                        % (e(a['psr']), a['mjd'], e(', '.join(a['files'])), len(a['files']),
+                           format_size(a['size']), _ago(a['modified']) if a['modified'] else '', note))
+        body.append("</table>")
+    else:
+        body = ["<p class='muted'>Nothing is being copied in.</p>"]
+    out += _card("Arriving", len(arriving), body)
+
     out += _card("Finished in the last %i days" % status['days'], len(finished),
                  _job_table(finished, ('id', 'psr', 'mjd', 'mode', 'status', 'node', 'size',
                                                       'updated', 'verdict', 'review', 'reason')) if finished else ["<p class='muted'>None.</p>"])

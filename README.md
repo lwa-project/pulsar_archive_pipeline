@@ -117,8 +117,10 @@ ssh -L 8080:localhost:80 <head node>
 - jobs being reduced, with a rough progress bar, when each started, and when
   its node last checked that `make` was still running (bold if that was over
   an hour ago),
-- the queue in the order `reduce.py` will take it, and jobs that finished in
-  the last 30 days,
+- the queue in the order `reduce.py` will take it,
+- observations still arriving: raw data that `discover.py` is waiting on
+  because a file changed in the last `MIN_FILE_AGE` or isn't readable yet,
+- jobs that finished in the last 30 days,
 - a link to each job's review page.
 
 The progress bar is the fraction of the final products named by the
