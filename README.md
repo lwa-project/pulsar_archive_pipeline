@@ -51,9 +51,9 @@ The layout follows eLWA_job_manager: each stage is a separate script run by
                └──────────┬──────────┘
                           │
                ┌──────────▼──────────┐
-               │      clean.py       │  By hand: queue the raw data of jobs
-               │ (cleaned/discarded) │  whose reduction someone acknowledged
-               │                     │  for deletion; failures wait too
+               │      clean.py       │  On one node: queue the raw data of
+               │ (cleaned/discarded) │  acknowledged jobs archived over a day
+               │                     │  ago for deletion; failures wait too
                └─────────────────────┘
 
   report.py runs independently and writes the status page every 15 minutes.
@@ -75,9 +75,10 @@ again. Raw data of jobs that failed or are on hold are never deleted
 automatically either: they wait for someone to fix and requeue the job, or to
 delete them by hand.
 
-For now `clean.py` is run by hand. `clean.py --auto` can go in cron once this
-is routine; it queues acknowledged observations that have been in the
-archive for at least `RAW_RETENTION` (one day).
+`clean.py --auto` runs from cron. It queues the raw data of acknowledged
+observations that have been in the archive for at least `RAW_RETENTION`
+(one day) for deletion. `clean.py --yes` does the same by hand without the
+wait.
 
 ## Review Pages
 
@@ -190,7 +191,7 @@ Suggested crontab for the `pulsar` user. `reduce.py` and `archive.py` go on
 
 # one node only
 0  * * * * python3 /home/pulsar/bin/discover.py >> /home/pulsar/logs/discover.out 2>&1
-#30 * * * * python3 /home/pulsar/bin/clean.py --auto >> /home/pulsar/logs/clean.out 2>&1
+30 * * * * python3 /home/pulsar/bin/clean.py --auto >> /home/pulsar/logs/clean.out 2>&1
 2-59/15 * * * * python3 /home/pulsar/bin/report.py --web >> /home/pulsar/logs/report.out 2>&1
 ```
 
@@ -199,10 +200,6 @@ Everything except the status page runs once an hour. A reduction takes about
 pick up jobs that `discover.py` has just queued, and give `archive.py` the rest
 of the hour after a reduction finishes. The status page is rewritten every 15
 minutes, two minutes after each node has measured its progress.
-
-`clean.py --auto` is left commented out for now: raw data are deleted by
-running `clean.py` by hand, after the reductions have been looked at (see
-[Raw data cleanup](#raw-data-cleanup)).
 
 `regulatejob.py` keeps its own entry, as documented in eLWA_job_manager.
 
