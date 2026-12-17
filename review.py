@@ -17,6 +17,14 @@ Pages are written under REVIEW_PATH as static HTML with an index of
 everything waiting for review.  Flags only sort and highlight observations;
 they are not acceptance criteria.
 
+The raw data of an observation are kept until someone has looked at its
+reduction and acknowledged it, which tells clean.py the raw data can go:
+
+    review.py ack 12 --note "non-detection, consistent with earlier epochs"
+    review.py unack 12
+
+If the reduction isn't right, reduce it again with update_status.py queued.
+
 This can also be run by hand on any reduced directory, including one
 downloaded from the archive:
 
@@ -33,6 +41,7 @@ import json
 import math
 import time
 import shutil
+import getpass
 import sqlite3
 import argparse
 import numpy as np
@@ -273,7 +282,39 @@ tr.flagged td { background: #fff3e0; }
 .grid { display: flex; flex-wrap: wrap; gap: 1em; }
 .grid figure { margin: 0; width: 48%; min-width: 400px; }
 .grid img { width: 100%; border: 1px solid #ccc; }
+.ack { padding: 0.6em 1em; margin-bottom: 1.5em; border-left: 4px solid; }
+.ack.pending { background: #e3f2fd; border-color: #1565c0; }
+.ack.done { background: #e8f5e9; border-color: #2e7d32; }
+.ack code { background: rgba(0,0,0,0.06); padding: 0 0.3em; }
+td.pending { color: #1565c0; }
+td.done { color: #2e7d32; }
 """
+
+
+def _ack_box(summary):
+    """
+    Return the box at the top of a review page that says whether the
+    reduction has been acknowledged, and how to do it.
+    """
+
+    e = html.escape
+    ack, job_id = summary.get('ack'), summary.get('job_id')
+    if job_id is None:
+        # Built by hand from a directory, not a pipeline job
+        return ''
+    if summary.get('requeued'):
+        return ("<div class='ack pending'><b>Re-queued</b> %s. This page is for the previous reduction; "
+                "it will be replaced when the new one is archived.</div>" % e(summary['requeued']))
+    if ack:
+        note = '' if not ack.get('note') else ': %s' % e(ack['note'])
+        return ("<div class='ack done'><b>Acknowledged</b> %s by %s%s<br>"
+                "The raw data can be deleted with <code>clean.py</code>. "
+                "To take this back, run <code>review.py unack %i</code>.</div>"
+                % (e(ack['time']), e(ack['by']), note, job_id))
+    return ("<div class='ack pending'><b>Awaiting acknowledgement.</b> The raw data are kept until "
+            "someone has checked this reduction.<br>If it looks right, run "
+            "<code>review.py ack %i --note \"...\"</code> as pulsar on any node. To reduce it again, run "
+            "<code>update_status.py queued %i</code>.</div>" % (job_id, job_id))
 
 
 def write_page(summary, dirname, outdir):
@@ -282,12 +323,15 @@ def write_page(summary, dirname, outdir):
     """
 
     os.makedirs(outdir, exist_ok=True)
-    for fold in summary['folds']:
-        if fold['image']:
-            shutil.copy2(os.path.join(dirname, fold['image']), os.path.join(outdir, fold['image']))
+    if dirname is not None:
+        for fold in summary['folds']:
+            if fold['image']:
+                shutil.copy2(os.path.join(dirname, fold['image']), os.path.join(outdir, fold['image']))
 
-    with open(os.path.join(outdir, 'summary.json'), 'w') as fh:
+    tmpname = os.path.join(outdir, '.summary.json.tmp')
+    with open(tmpname, 'w') as fh:
         json.dump(summary, fh, indent=2)
+    os.replace(tmpname, os.path.join(outdir, 'summary.json'))
 
     e = html.escape
     psr, mjd = summary['psr'], summary['mjd']
@@ -304,6 +348,7 @@ def write_page(summary, dirname, outdir):
         meta.append("catalog DM %.4f" % summary['catalog']['dm'])
     meta.append("generated %s" % summary['generated'])
     out.append("<p>%s</p>" % ' &middot; '.join(e(m) for m in meta))
+    out.append(_ack_box(summary))
 
     if summary['flags']:
         out.append("<div class='flags'><b>Look at:</b><ul>%s</ul></div>"
@@ -340,8 +385,10 @@ def write_page(summary, dirname, outdir):
                        % (e(f['image']), e(f['image']), e(f['name']), e(f['name'])))
     out.append("</div></body></html>")
 
-    with open(os.path.join(outdir, 'index.html'), 'w') as fh:
+    tmpname = os.path.join(outdir, '.index.html.tmp')
+    with open(tmpname, 'w') as fh:
         fh.write('\n'.join(out))
+    os.replace(tmpname, os.path.join(outdir, 'index.html'))
 
 
 def write_review(job, jobdir):
@@ -353,6 +400,7 @@ def write_review(job, jobdir):
     summary = summarize(jobdir, job['psr'], job['mjd'], raw_files=[job['file1'], job['file2']])
     summary['job_id'] = job['id']
     summary['mode'] = job['mode']
+    summary['ack'] = None
     write_page(summary, jobdir, page_dir(job['psr'], job['mjd'], job['id']))
     build_index()
     return summary
@@ -383,6 +431,72 @@ def remove_review(job):
         pass
 
 
+def _update_page(job, **changes):
+    """
+    Change the summary of a job's review page and write the page again.
+    Returns False if the job has no review page.
+    """
+
+    summary = load_summary(job)
+    if summary is None:
+        return False
+    summary.update(changes)
+    write_page(summary, None, page_dir(job['psr'], job['mjd'], job['id']))
+    return True
+
+
+def mark_requeued(job):
+    """
+    Note on a job's review page that it has been queued to be reduced again.
+    """
+
+    if _update_page(job, ack=None, requeued=datetime.now(tz=timezone.utc).strftime('%Y-%m-%d %H:%M UTC')):
+        build_index()
+
+
+def acknowledge(conn, job_id, by=None, note=None, undo=False):
+    """
+    Record that someone has checked a job's reduction (or, with `undo`, take
+    that back), in the database and on its review page.  Only archived jobs,
+    or jobs being archived, can be acknowledged.  Returns True if it was
+    recorded.
+    """
+
+    job = conn.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
+    if job is None:
+        print("Job %i does not exist" % job_id)
+        return False
+    label = "Job %i (%s, MJD %i)" % (job['id'], job['psr'], job['mjd'])
+    if job['status'] not in ('reduced', 'completed'):
+        print("%s is '%s'; only reduced or completed jobs can be %s" \
+              % (label, job['status'], 'unacknowledged' if undo else 'acknowledged'))
+        return False
+
+    now = time.time()
+    if undo:
+        values = (None, None, None)
+    else:
+        values = (now, by or getpass.getuser(), note)
+    with job_lock():
+        cur = conn.execute("UPDATE jobs SET acked=?, acked_by=?, ack_note=? WHERE id=? AND status IN ('reduced', 'completed')",
+                           values + (job['id'],))
+        conn.commit()
+    if cur.rowcount == 0:
+        print("%s changed while this was running; check it and try again" % label)
+        return False
+
+    if undo:
+        ack = None
+    else:
+        ack = {'time': datetime.fromtimestamp(now, tz=timezone.utc).strftime('%Y-%m-%d %H:%M UTC'),
+               'by': values[1], 'note': note}
+    if not _update_page(job, ack=ack):
+        print("%s has no review page" % label)
+    print("%s: %s%s" % (label, 'acknowledgement removed' if undo else 'acknowledged',
+                        '' if not note else ' - %s' % note))
+    return True
+
+
 def build_index(root=None):
     """
     Write the index page listing every observation waiting for review,
@@ -399,24 +513,36 @@ def build_index(root=None):
             continue
         s['_link'] = os.path.relpath(os.path.join(os.path.dirname(filename), 'index.html'), root)
         summaries.append(s)
-    summaries.sort(key=lambda s: (len(s['flags']) == 0, s['psr'], s['mjd']))
+    summaries.sort(key=lambda s: (s.get('ack') is not None, len(s['flags']) == 0, s['psr'], s['mjd']))
 
     e = html.escape
     out = ["<!DOCTYPE html><html><head><meta charset='utf-8'>",
            "<title>Pulsar pipeline review</title><style>%s</style></head><body>" % _STYLE,
            "<h1>Observations waiting for review</h1>",
-           "<p>%i observation(s), %i flagged. Updated %s. Flags only sort this list; they are not acceptance criteria.</p>"
-           % (len(summaries), sum(1 for s in summaries if s['flags']),
+           "<p>%i observation(s), %i awaiting acknowledgement, %i flagged. Updated %s. "
+           "Flags only sort this list; they are not acceptance criteria. "
+           "Raw data are kept until a reduction is acknowledged.</p>"
+           % (len(summaries), sum(1 for s in summaries if s.get('job_id') is not None and not s.get('ack')),
+              sum(1 for s in summaries if s['flags']),
               datetime.now(tz=timezone.utc).strftime('%Y-%m-%d %H:%M UTC')),
-           "<table><tr><th class='l'>Pulsar</th><th>MJD</th><th class='l'>Mode</th><th>Timing S/N (min&ndash;max)</th>"
-           "<th>Most flagged</th><th>Combined &Delta;P / &sigma;</th><th class='l'>Flags</th></tr>"]
+           "<table><tr><th class='l'>Pulsar</th><th>MJD</th><th>Job</th><th class='l'>Mode</th><th class='l'>Acknowledged</th>"
+           "<th>Timing S/N (min&ndash;max)</th><th>Most flagged</th><th>Combined &Delta;P / &sigma;</th><th class='l'>Flags</th></tr>"]
     for s in summaries:
         snrs = [f['snr_timing'] for f in s['folds'] if f['snr_timing'] is not None]
         masks = [f['mask_fraction'] for f in s['folds'] if f['mask_fraction'] is not None]
         combined = [f for f in s['folds'] if f['name'] == 'combined'] or s['folds'][:1]
         dp = combined[0]['dp_sigma'] if combined else None
-        out.append("<tr%s><td class='l'><a href='%s'>%s</a></td><td>%i</td><td class='l'>%s</td><td>%s</td><td>%s</td><td>%s</td><td class='l'>%s</td></tr>"
-                   % (" class='flagged'" if s['flags'] else '', e(s['_link']), e(s['psr']), s['mjd'], e(s.get('mode') or ''),
+        if s.get('job_id') is None:
+            ack = "<td class='l'></td>"
+        elif s.get('requeued'):
+            ack = "<td class='l pending'>re-queued</td>"
+        elif s.get('ack'):
+            ack = "<td class='l done' title='%s'>%s</td>" % (e(s['ack'].get('note') or ''), e(s['ack']['time']))
+        else:
+            ack = "<td class='l pending'>awaiting</td>"
+        out.append("<tr%s><td class='l'><a href='%s'>%s</a></td><td>%i</td><td>%s</td><td class='l'>%s</td>%s<td>%s</td><td>%s</td><td>%s</td><td class='l'>%s</td></tr>"
+                   % (" class='flagged'" if s['flags'] and not s.get('ack') else '', e(s['_link']), e(s['psr']), s['mjd'],
+                      '' if s.get('job_id') is None else '%i' % s['job_id'], e(s.get('mode') or ''), ack,
                       '%.1f&ndash;%.1f' % (min(snrs), max(snrs)) if snrs else '&ndash;',
                       _fmt(max(masks)*100 if masks else None, '%.1f%%'), _fmt(dp, '%+.1f'),
                       e('; '.join(s['flags']))))
@@ -444,6 +570,16 @@ def main(args):
         for flag in summary['flags']:
             print("FLAG: %s" % flag)
         print("Wrote %s" % os.path.join(outdir, 'index.html'))
+    elif args.command in ('ack', 'unack'):
+        conn = connect()
+        changed = [acknowledge(conn, job_id, by=getattr(args, 'by', None), note=getattr(args, 'note', None),
+                               undo=(args.command == 'unack'))
+                   for job_id in args.job]
+        conn.close()
+        if any(changed):
+            build_index()
+        if not all(changed):
+            sys.exit(1)
     else:
         build_index(root)
         print("Wrote %s" % os.path.join(root, 'index.html'))
@@ -462,5 +598,11 @@ if __name__ == "__main__":
     p.add_argument('--psr', type=str, required=True, help='pulsar name')
     p.add_argument('--mjd', type=int, required=True, help='observation MJD')
     sub.add_parser('index', help='rebuild the index page')
+    p = sub.add_parser('ack', help="acknowledge that a job's reduction has been checked, so its raw data can be deleted")
+    p.add_argument('job', type=int, nargs='+', help='job ID(s)')
+    p.add_argument('-n', '--note', type=str, help='what was checked, shown on the review page')
+    p.add_argument('-b', '--by', type=str, help='who checked it (default: the login name)')
+    p = sub.add_parser('unack', help='take back an acknowledgement')
+    p.add_argument('job', type=int, nargs='+', help='job ID(s)')
     args = parser.parse_args()
     main(args)

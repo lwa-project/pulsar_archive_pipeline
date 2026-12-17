@@ -4,10 +4,12 @@
 Review the state of the pipeline and queue the raw data of archived
 observations for deletion.
 
-Run from cron with --auto, it queues the raw data of every observation that
-has been in the archive for at least RAW_RETENTION.  Run by hand, it lists
-what needs attention and what can be deleted, and deletes it with --yes.
-Raw data of failed or held jobs is never deleted automatically.
+Only observations that are in the archive and whose reduction someone has
+acknowledged (review.py ack) are deleted.  Run from cron with --auto, it
+queues the raw data of every such observation that has been in the archive
+for at least RAW_RETENTION.  Run by hand, it lists what needs attention and
+what can be deleted, and deletes it with --yes.  Raw data of failed or held
+jobs is never deleted automatically.
 """
 
 import os
@@ -124,14 +126,12 @@ def main(args):
         note = ''
         if job['status'] == 'completed' and job['id'] not in archived:
             note = "  ** NOT FOUND in the archive, will not delete **"
+        elif job['status'] == 'completed' and job['acked'] is None:
+            note = "  ** not acknowledged yet (review.py ack %i), will not delete **" % job['id']
         elif job['status'] == 'failed-obs':
             note = "  (failed-obs: %s)" % job['reason']
         elif job['status'] == 'completed':
-            summary = review.load_summary(job)
-            if summary is None:
-                note = "  (no review page)"
-            elif summary['flags']:
-                note = "  review: %s" % '; '.join(summary['flags'])
+            note = "  acknowledged%s" % ('' if not job['ack_note'] else ': %s' % job['ack_note'])
         if not note.startswith('  **'):
             ready.append(job)
         print("  %4i  %-12s MJD %i  %10s%s" % (job['id'], job['psr'], job['mjd'], format_size(raw_size(job)), note))

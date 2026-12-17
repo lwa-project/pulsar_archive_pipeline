@@ -147,15 +147,22 @@ def write_progress():
     """
     Measure the progress of the jobs reducing on this node and write it to
     PROGRESS_FILE: how many final products exist, when the reduction started,
-    whether make is still running, and when this was checked.
+    whether make is still running, and when this was checked.  Reduced jobs
+    are marked as archiving while archive.py runs: a job stays 'reduced'
+    until its copy to the archive is done.
     """
 
     hostname = gethostname()
     conn = connect()
     rows = conn.execute("SELECT * FROM jobs WHERE status='reducing' AND node=?", (hostname,)).fetchall()
+    reduced = conn.execute("SELECT * FROM jobs WHERE status='reduced' AND node=?", (hostname,)).fetchall()
     conn.close()
 
     progress = {}
+    if reduced and find_script_pids(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'archive.py')):
+        for row in reduced:
+            progress[str(row['id'])] = {'archiving': True, 'checked': iso(time.time())}
+
     for row in rows:
         jobdir = job_dir(row)
         counts = makefile_progress(jobdir, row['psr'])
@@ -318,7 +325,9 @@ def collect(days):
                      'verdict': VERDICTS.get(row['status'], 'pending'),
                      'queue':   position if row['status'] == 'queued' else None,
                      'review':  review_link(row),
-                     'progress': progress.get(row['id']) if row['status'] == 'reducing' else None})
+                     'acked':   iso(row['acked']) if row['acked'] else None,
+                     'ack_note': row['ack_note'],
+                     'progress': progress.get(row['id']) if row['status'] in ('reducing', 'reduced') else None})
 
     nodes = []
     for hostname in sorted(NODES):
@@ -501,8 +510,24 @@ def _reducing_state(job):
             return 'warning', 'make failed (%i)' % progress['exit']
         return 'warning', 'make stopped'
     if job['status'] == 'reduced':
-        return 'booting', 'waiting to archive'
+        if (progress or {}).get('archiving'):
+            return 'normal', 'archiving'
+        return 'booting', 'reduced'
     return _status_class(job['status']), html.escape(job['status'])
+
+
+def _ack_cell(job):
+    """
+    Return the Acknowledged cell for a finished job: when its reduction was
+    acknowledged, or that it is still waiting (its raw data are kept until
+    then).
+    """
+
+    if job['acked']:
+        return 'normal', "<span title='%s'>%s</span>" % (html.escape(job['ack_note'] or ''), _ago(job['acked'], bold=False))
+    if job['status'] == 'completed':
+        return 'booting', 'awaiting'
+    return '', ''
 
 
 def _ago(timestamp, bold=True):
@@ -531,12 +556,13 @@ _COLUMNS = {
     'retries':  ('Retries',  'n', lambda j: ('n', '%i' % j['retries'] if j['retries'] else '')),
     'size':     ('Size',     'n', lambda j: ('n', format_size(j['size']) if j['size'] else '')),
     'updated':  ('Updated',  '',  lambda j: ('', _ago(j['updated']))),
-    'started':  ('Started',  '',  lambda j: ('', _ago(j['progress']['started'], bold=False) if j.get('progress') else '')),
+    'started':  ('Started',  '',  lambda j: ('', _ago(j['progress']['started'], bold=False) if (j.get('progress') or {}).get('started') else '')),
     'checked':  ('Updated',  '',  lambda j: ('', _ago(j['progress']['checked'] if j.get('progress') else j['updated']))),
     'state':    ('Status',   '',  lambda j: _reducing_state(j)),
     'queued':   ('Queued',   '',  lambda j: ('', _ago(j['updated']))),
     'verdict':  ('Verdict',  '',  lambda j: ('', html.escape(j['verdict']))),
     'review':   ('Review',   '',  lambda j: ('', "<a href='%s'>page</a>" % html.escape(j['review']) if j['review'] else '')),
+    'ack':      ('Acknowledged', '', lambda j: _ack_cell(j)),
     'reason':   ('Reason',   '',  lambda j: ('reason', html.escape(j['reason'] or ''))),
 }
 
@@ -561,7 +587,7 @@ def _job_table(jobs, columns):
 
 
 def _pct(progress):
-    if not progress or not progress['total']:
+    if not progress or not progress.get('total'):
         return None
     return 100.0*progress['done']/progress['total']
 
@@ -677,7 +703,7 @@ def render(status):
 
     out += _card("Finished in the last %i days" % status['days'], len(finished),
                  _job_table(finished, ('id', 'psr', 'mjd', 'mode', 'status', 'node', 'size',
-                                                      'updated', 'verdict', 'review', 'reason')) if finished else ["<p class='muted'>None.</p>"])
+                                                      'updated', 'verdict', 'review', 'ack', 'reason')) if finished else ["<p class='muted'>None.</p>"])
 
     out.append("</body></html>")
     return '\n'.join(out)

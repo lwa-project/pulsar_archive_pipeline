@@ -51,9 +51,9 @@ The layout follows eLWA_job_manager: each stage is a separate script run by
                └──────────┬──────────┘
                           │
                ┌──────────▼──────────┐
-               │      clean.py       │  On one node: queue the raw data of
-               │ (cleaned/discarded) │  jobs archived over a day ago for
-               │                     │  deletion; failures wait for a person
+               │      clean.py       │  By hand: queue the raw data of jobs
+               │ (cleaned/discarded) │  whose reduction someone acknowledged
+               │                     │  for deletion; failures wait too
                └─────────────────────┘
 
   report.py runs independently and writes the status page every 15 minutes.
@@ -66,13 +66,18 @@ job that doesn't fit, and pulsar_monitoring schedules fewer observations when
 `recent_data` is low on space. The pipeline is a continuous process, so a
 backlog slows everything down.
 
-`clean.py --auto` therefore runs from cron. It queues the raw data of each
-observation that has been in the archive for at least `RAW_RETENTION` (one
-day) for deletion. The day leaves time to reduce an observation again if a
-problem turns up. Raw data of jobs that failed or are on hold is never deleted
-automatically: it waits for someone to fix and requeue the job, or to delete it
-by hand. The review flags don't hold anything back. They're there to help spot
-problems, not to decide what's kept.
+Everything that reduces is uploaded; the review comes afterwards. What the
+review gates is the deletion of the raw data: `clean.py` only deletes the raw
+data of an observation that is in the archive and whose reduction someone
+has acknowledged with `review.py ack` (see [Review Pages](#review-pages)).
+Until then the raw data are kept, so a reduction that isn't right can be run
+again. Raw data of jobs that failed or are on hold are never deleted
+automatically either: they wait for someone to fix and requeue the job, or to
+delete them by hand.
+
+For now `clean.py` is run by hand. `clean.py --auto` can go in cron once this
+is routine; it queues acknowledged observations that have been in the
+archive for at least `RAW_RETENTION` (one day).
 
 ## Review Pages
 
@@ -93,8 +98,6 @@ Flags (no detection below 3σ, more than 40% flagged, wrong source or raw
 file, position more than 60" from the catalog) only sort and highlight. They
 aren't rules. The search-fold period uncertainties appear to be
 underestimated, so treat ΔP as something to watch over time, not a test.
-`clean.py` shows each observation's flags, and removes its review page when
-it deletes the raw data.
 
 The pages are static HTML under `WEB_PATH` (`~pulsar/public_html`), served
 by the web server on the head node along with the
@@ -106,6 +109,31 @@ ssh -L 8080:localhost:80 <head node>
 # then open http://localhost:8080/~pulsar/ (status) or .../~pulsar/review/
 ```
 
+### Acknowledging a reduction
+
+Each page starts with a box saying whether the reduction has been
+acknowledged. Acknowledging it says that someone has looked at the result
+(the page, and if needed how it compares with earlier epochs in the archive
+and what the searches found) and is happy for the raw data to go. It isn't a
+verdict on the data: a non-detection that is understood can be acknowledged.
+
+```
+python3 review.py ack 12 --note "non-detection, consistent with earlier epochs"
+python3 review.py unack 12        # take it back
+```
+
+Run these as `pulsar` on any node. `ack` records the time, who did it
+(`--by`, by default the login name) and the note in the job database, and
+updates the page, the index and the status page. Only `reduced` or
+`completed` jobs can be acknowledged.
+
+If the reduction isn't right, reduce it again with
+`update_status.py queued <id>`. That clears any acknowledgement, and the old
+page says the job was re-queued until the new reduction replaces it.
+
+`clean.py` lists which observations are acknowledged and which aren't, and
+removes an observation's review page when it deletes the raw data.
+
 ## Status Page
 
 `report.py --web` writes `index.html` and `status.json` to `WEB_PATH`, so
@@ -116,15 +144,16 @@ ssh -L 8080:localhost:80 <head node>
 - jobs that need attention (failed or on hold), with the reason,
 - jobs being reduced, with a rough progress bar, when each started, and when
   its node last checked that `make` was still running (bold if that was over
-  an hour ago),
+  an hour ago). Once `make` has finished a job shows as `reduced`, and as
+  `archiving` while `archive.py` is working on it,
 - the queue in the order `reduce.py` will take it,
 - observations still arriving: raw data that `discover.py` is waiting on
   because a file changed in the last `MIN_FILE_AGE` or isn't readable yet.
   How much has been copied is estimated from the session metadata tarballs
   (`LK018_*.tgz`) that come with the data: the SDF's duration, bandwidth and
   beam type (`HIGH_DR` doubles the size) give the expected file size,
-- jobs that finished in the last 30 days,
-- a link to each job's review page.
+- jobs that finished in the last 30 days, with a link to each job's review
+  page and whether its reduction has been acknowledged.
 
 The progress bar is the fraction of the final products named by the
 Makefile's `all` target (folds, archives, masks, time series, ...) that exist
@@ -161,7 +190,7 @@ Suggested crontab for the `pulsar` user. `reduce.py` and `archive.py` go on
 
 # one node only
 0  * * * * python3 /home/pulsar/bin/discover.py >> /home/pulsar/logs/discover.out 2>&1
-30 * * * * python3 /home/pulsar/bin/clean.py --auto >> /home/pulsar/logs/clean.out 2>&1
+#30 * * * * python3 /home/pulsar/bin/clean.py --auto >> /home/pulsar/logs/clean.out 2>&1
 2-59/15 * * * * python3 /home/pulsar/bin/report.py --web >> /home/pulsar/logs/report.out 2>&1
 ```
 
@@ -170,6 +199,10 @@ Everything except the status page runs once an hour. A reduction takes about
 pick up jobs that `discover.py` has just queued, and give `archive.py` the rest
 of the hour after a reduction finishes. The status page is rewritten every 15
 minutes, two minutes after each node has measured its progress.
+
+`clean.py --auto` is left commented out for now: raw data are deleted by
+running `clean.py` by hand, after the reductions have been looked at (see
+[Raw data cleanup](#raw-data-cleanup)).
 
 `regulatejob.py` keeps its own entry, as documented in eLWA_job_manager.
 
@@ -350,7 +383,10 @@ Runs on each node and handles the `reduced` jobs on that node.
    doesn't stop archiving.
 4. `rsync`s `<MJD>/` to `lda10g.alliance.unm.edu:/FileStore/PulsarArchive/<PSR>/`.
 5. Removes the local job directory and marks the job `completed`. The raw data
-   stays until `clean.py` deletes it.
+   stays until its reduction is acknowledged and `clean.py` deletes it.
+
+The job stays `reduced` until the copy has finished. The status page shows
+it as `archiving` while `archive.py` is running.
 
 ### clean.py
 
@@ -359,7 +395,9 @@ Prints:
   more than two days),
 - a status summary,
 - the raw data that could be deleted, after checking over SSH that each
-  `completed` job really is in the archive.
+  `completed` job really is in the archive, and that its reduction has been
+  acknowledged (`review.py ack`). Jobs that aren't acknowledged are listed
+  but never deleted, even when named with `--job`.
 
 Nothing is deleted without `--yes` or `--auto`. With `--yes`, it queues those
 files with `rmrd -f` and marks the jobs `cleaned`. `--auto` (for cron) does the
@@ -375,7 +413,8 @@ job that is still in progress, failed, or changed in the last 30 days.
 `--json` prints the same information as JSON. `--web` writes it as the
 [status page](#status-page) (`index.html` and `status.json` in `WEB_PATH`);
 `-o` writes those somewhere else instead, for testing. `--progress` measures
-the progress of the jobs reducing on this node for the status page (see
+the progress of the jobs reducing on this node, and notes which reduced jobs
+`archive.py` is working on, for the status page (see
 [Status Page](#status-page)).
 
 ### Utility scripts
@@ -383,7 +422,8 @@ the progress of the jobs reducing on this node for the status page (see
 | Script | Purpose |
 |--------|---------|
 | `init_database.py` | Create the job database (`database/pipeline.db`) |
-| `update_status.py <status> <id>…` | Change job status by hand: `queued` (reduce again), `reduced` (retry archiving), `hold`, `failed-obs`, `completed` |
+| `update_status.py <status> <id>…` | Change job status by hand: `queued` (reduce again, clearing any acknowledgement), `reduced` (retry archiving), `hold`, `failed-obs`, `completed` |
+| `review.py ack <id>… [--note …]` | Acknowledge that a job's reduction has been checked, so `clean.py` can delete its raw data. `review.py unack` takes it back |
 
 ### Helpers called from the Makefile
 

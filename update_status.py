@@ -11,6 +11,7 @@ import time
 import argparse
 
 from common import *
+import review
 
 
 # Statuses that can be set by hand
@@ -44,9 +45,13 @@ def main(args):
         # A cron script may have moved it on while the question was waiting
         # for an answer.
         if args.status == 'queued':
-            # Start over: forget where it ran before and how often make was run
+            # Start over: forget where it ran before, how often make was run,
+            # and any acknowledgement of the old reduction
             changed = set_status(conn, job, args.status, args.reason, quiet=True,
-                                 node=None, workdir=None, size=None, attempts=0)
+                                 node=None, workdir=None, size=None, attempts=0,
+                                 acked=None, acked_by=None, ack_note=None)
+            if changed:
+                review.mark_requeued(job)
         else:
             # 'reduced' keeps the node so archive.py retries on the node that did the reduction
             changed = set_status(conn, job, args.status, args.reason, quiet=True)

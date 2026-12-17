@@ -216,7 +216,10 @@ def set_status(conn, job, status, reason=None, expect=None, quiet=False, **colum
 
 # Columns added to the jobs table since it was first created, with their
 # definitions
-_ADDED_COLUMNS = [('attempts', 'INTEGER NOT NULL DEFAULT 0')]
+_ADDED_COLUMNS = [('attempts', 'INTEGER NOT NULL DEFAULT 0'),
+                  ('acked',    'REAL'),
+                  ('acked_by', 'TEXT'),
+                  ('ack_note', 'TEXT')]
 
 
 def _upgrade(conn):
