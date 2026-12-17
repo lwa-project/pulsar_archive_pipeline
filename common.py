@@ -13,7 +13,7 @@ from socket import gethostname
 __version__ = "0.3"
 __all__ = ['DATA_PATH', 'DATABASE_PATH', 'DATABASE', 'PULSARS_DATABASE', 'SKIP_FILE',
            'TZPAR_PATH', 'SCRIPT_PATH', 'RDQ_PATH', 'PAUSED_PIDS_PATH', 'CORRELATOR_FLAG_PATHS',
-           'ARCHIVE_HOST', 'ARCHIVE_PATH', 'REVIEW_PATH', 'NODES', 'LARGE_PULSARS', 'LARGE_NODES',
+           'ARCHIVE_HOST', 'ARCHIVE_PATH', 'WEB_PATH', 'REVIEW_PATH', 'NODES', 'LARGE_PULSARS', 'LARGE_NODES',
            'MAX_SIZE_DIFF', 'MAX_JOB_SIZE', 'MIN_FILE_AGE', 'MAX_RETRIES', 'RAW_RETENTION',
            'STATUSES', 'FAILED_STATUSES', 'VERDICTS', 'JOB_LOCK',
            'connect', 'job_lock', 'set_status', 'find_script_pids', 'exit_if_running',
@@ -49,9 +49,10 @@ CORRELATOR_FLAG_PATHS = ["/home/eLWA/%s", "/home/jdowell/%s"]
 ARCHIVE_HOST = "lda10g.alliance.unm.edu"
 ARCHIVE_PATH = "/FileStore/PulsarArchive"
 
-# Where review pages are written.  This is meant to be served by the web
-# server on the head node (e.g. as ~pulsar/review/).
-REVIEW_PATH = "/home/pulsar/public_html/review"
+# Where the status page (report.py --web) and the review pages are written.
+# This is served by the web server on the head node as ~pulsar/.
+WEB_PATH = "/home/pulsar/public_html"
+REVIEW_PATH = os.path.join(WEB_PATH, "review")
 
 # Processing nodes.  Each node reduces one observation at a time in its
 # working directory.  lwaucf1-3 use /data/local/pulsar (confirmed 2026-12-02).

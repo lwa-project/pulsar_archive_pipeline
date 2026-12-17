@@ -56,7 +56,7 @@ The layout follows eLWA_job_manager: each stage is a separate script run by
                │                     │  deletion; failures wait for a person
                └─────────────────────┘
 
-  report.py runs independently and reports status (eventually to OpScreen).
+  report.py runs independently and writes the status page every 15 minutes.
 ```
 
 ### Raw data cleanup
@@ -96,14 +96,33 @@ underestimated, so treat ΔP as something to watch over time, not a test.
 `clean.py` shows each observation's flags, and removes its review page when
 it deletes the raw data.
 
-The pages are static HTML, meant to be served by the web server on the head
-node from `~pulsar/public_html`. Use SSH port forwarding to view them in a
-local browser, for example:
+The pages are static HTML under `WEB_PATH` (`~pulsar/public_html`), served
+by the web server on the head node along with the
+[status page](#status-page). Use SSH port forwarding to view them in a local
+browser, for example:
 
 ```
 ssh -L 8080:localhost:80 <head node>
-# then open http://localhost:8080/~pulsar/review/
+# then open http://localhost:8080/~pulsar/ (status) or .../~pulsar/review/
 ```
+
+## Status Page
+
+`report.py --web` writes `index.html` and `status.json` to `WEB_PATH`, so
+`http://<head node>/~pulsar/` shows the state of the pipeline:
+
+- each node: available or correlating, whether reduction is paused, and the
+  job it is reducing,
+- jobs that need attention (failed or on hold), with the reason,
+- jobs being reduced, the queue in the order `reduce.py` will take it, and
+  jobs that finished in the last 30 days,
+- a link to each job's review page.
+
+Cron rewrites it every 15 minutes, and the page reloads itself in the browser.
+If it hasn't been rewritten for an hour, it says so at the top. Everything is
+written locally: nothing is posted to another server, and no keys are needed.
+`status.json` has the same information as `report.py --json`, for
+pulsar_monitoring or anything else that wants to read it.
 
 `review.py` also works on any reduced directory, including one downloaded
 from the archive, which is handy for learning what normal looks like:
@@ -125,11 +144,11 @@ Suggested crontab for the `pulsar` user. `reduce.py` and `archive.py` go on
 # one node only
 0  * * * * python3 /home/pulsar/bin/discover.py >> /home/pulsar/logs/discover.out 2>&1
 30 * * * * python3 /home/pulsar/bin/clean.py --auto >> /home/pulsar/logs/clean.out 2>&1
-# 50 * * * * python3 /home/pulsar/bin/report.py -u   # once OpScreen has a pulsar slot
+*/15 * * * * python3 /home/pulsar/bin/report.py --web >> /home/pulsar/logs/report.out 2>&1
 ```
 
-Everything runs once an hour. A reduction takes about 10 hours, so checking
-more often gains little. The offsets let `reduce.py` pick up jobs that
+Everything except the status page runs once an hour. A reduction takes about
+10 hours, so checking more often gains little. The offsets let `reduce.py` pick up jobs that
 `discover.py` has just queued, and give `archive.py` the rest of the hour after
 a reduction finishes.
 
@@ -166,9 +185,9 @@ python3 clean.py --yes            # ...and queue that raw data for deletion now
 python3 update_status.py queued 42 -r "fixed the par file"   # requeue job 42
 ```
 
-When a job fails, start with `report.py`, which gives the reason. Then look in
-the job's working directory on the node it ran on (see
-[Working Directory Layout](#working-directory-layout)).
+When a job fails, start with the [status page](#status-page) or `report.py`,
+which give the reason. Then look in the job's working directory on the node
+it ran on (see [Working Directory Layout](#working-directory-layout)).
 
 | Status | Meaning | Usual fix |
 |--------|---------|-----------|
@@ -184,8 +203,8 @@ A reduction that seems stuck may just be paused for correlation.
 
 ## Feedback to pulsar_monitoring
 
-Each job in `report.py --json` (and in the OpScreen upload) carries a
-`verdict` that pulsar_monitoring can act on without knowing the details of
+Each job in `report.py --json` (and in `status.json` on the status page)
+carries a `verdict` that pulsar_monitoring can act on without knowing the details of
 this pipeline:
 
 | Verdict | Statuses | Meaning for scheduling |
@@ -334,8 +353,9 @@ raw data of failed observations and marks them `discarded`, which still means
 
 Shows the state of each node (correlating, paused, current job) and of every
 job that is still in progress, failed, or changed in the last 30 days.
-`--json` prints the same information as JSON. `--upload` posts it to OpScreen
-once `OPSCREEN_SITE`/`OPSCREEN_SUBSYSTEM` are set in `report.py`.
+`--json` prints the same information as JSON. `--web` writes it as the
+[status page](#status-page) (`index.html` and `status.json` in `WEB_PATH`);
+`-o` writes those somewhere else instead, for testing.
 
 ### Utility scripts
 
@@ -453,7 +473,7 @@ Everything is set in `common.py`:
 | `RDQ_PATH` | Pending `rmrd` deletions |
 | `PAUSED_PIDS_PATH`, `CORRELATOR_FLAG_PATHS` | Files used by `regulatejob.py` for cluster sharing |
 | `ARCHIVE_HOST`, `ARCHIVE_PATH` | Where products are archived |
-| `REVIEW_PATH` | Where review pages are written |
+| `WEB_PATH`, `REVIEW_PATH` | Where the status page and the review pages are written (served as `~pulsar/`) |
 | `NODES` | Processing nodes, their working directories, and `make -j`/`-l` settings |
 | `REDUCTION_ENV`, `REDUCTION_PATH`, `REDUCTION_LD_LIBRARY_PATH` | Environment added for `make`, so it finds PRESTO, DSPSR and the rest when run from cron |
 | `LARGE_PULSARS`, `LARGE_NODES` | Pulsars that need the bigger nodes |
@@ -474,7 +494,6 @@ Other paths are hard-coded in the scripts themselves:
 - [DSPSR](https://dspsr.sourceforge.net/) (with CUDA) and [PSRCHIVE](https://psrchive.sourceforge.net/): `dspsr`, `psrsh`, `pam`, `psradd`
 - [psrfits_utils](https://github.com/scottransom/psrfits_utils): `psrfits_subband`
 - `rsync`, `ssh` (access to the archive host), `rmrd`
-- [lwa_auth](https://github.com/lwa-project/lwa_auth), only for `report.py --upload`
 
 ## Known Issues
 
@@ -498,13 +517,12 @@ Other paths are hard-coded in the scripts themselves:
 ## Before First Use
 
 - [x] Set the working directory for lwaucf1-3 in `NODES` (`/data/local/pulsar`).
-- [ ] Run `init_database.py` and set up the crontab above.
+- [x] Run `init_database.py` and set up the crontab above.
 - [ ] Check the Python 3 port by re-reducing an observation that's already in
       the archive and comparing products.
 - [x] Check that PRESTO reads `.ignorechan` files as expected. It didn't:
       see [Changes From the Old Pipeline](#changes-from-the-old-pipeline).
-- [ ] Define an OpScreen slot and fill in `OPSCREEN_SITE`/`OPSCREEN_SUBSYSTEM`.
-- [ ] Serve `~pulsar/public_html` from the head node's web server (Apache
+- [x] Serve `~pulsar/public_html` from the head node's web server (Apache
       `mod_userdir`, and `/home/pulsar` readable by the server).
 
 ## Changes From the Old Pipeline
