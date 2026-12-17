@@ -119,7 +119,10 @@ ssh -L 8080:localhost:80 <head node>
   an hour ago),
 - the queue in the order `reduce.py` will take it,
 - observations still arriving: raw data that `discover.py` is waiting on
-  because a file changed in the last `MIN_FILE_AGE` or isn't readable yet,
+  because a file changed in the last `MIN_FILE_AGE` or isn't readable yet.
+  How much has been copied is estimated from the session metadata tarballs
+  (`LK018_*.tgz`) that come with the data: the SDF's duration, bandwidth and
+  beam type (`HIGH_DR` doubles the size) give the expected file size,
 - jobs that finished in the last 30 days,
 - a link to each job's review page.
 

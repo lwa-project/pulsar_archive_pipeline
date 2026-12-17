@@ -12,9 +12,11 @@ to PROGRESS_FILE, where --web on any node picks them up.
 """
 
 import os
+import glob
 import html
 import json
 import time
+import tarfile
 import argparse
 from socket import gethostname
 from datetime import datetime, timezone
@@ -191,6 +193,62 @@ def read_progress():
     return progress
 
 
+# DRX sample rate (Hz) for each SDF OBS_BW filter code
+DRX_SAMPLE_RATES = {1: 250e3, 2: 500e3, 3: 1e6, 4: 2e6, 5: 4.9e6, 6: 9.8e6, 7: 19.6e6}
+
+# A DRX beam file holds 4 streams (2 tunings x 2 polarizations) of 4128-byte
+# frames, each carrying 4096 samples.
+DRX_BYTES_PER_SAMPLE = 4 * 4128 / 4096.0
+
+
+def expected_sizes(pulsardir):
+    """
+    Return {raw file name: expected size in bytes} for the raw files in a
+    pulsar directory, from the session metadata tarballs (LK018_*.tgz) that
+    are copied with them: the SDF gives each observation's duration and
+    bandwidth (and whether the beam is HIGH_DR), and the metadata file names
+    the raw file it produced.
+    """
+
+    sizes = {}
+    for tgz in glob.glob(os.path.join(pulsardir, '*.tgz')):
+        try:
+            with tarfile.open(tgz, 'r:gz') as tf:
+                name = os.path.basename(tgz)[:-4]
+                sdf = tf.extractfile(name + '.txt').read().decode('ascii', 'replace')
+                meta = tf.extractfile(name + '_metadata.txt').read().decode('ascii', 'replace')
+        except (OSError, KeyError, tarfile.TarError, AttributeError):
+            continue
+
+        # Collect each observation's duration, bandwidth, and beam type.  A
+        # HIGH_DR beam ('HIGH_DR' or '2') records 8-bit samples instead of 4-bit,
+        # which doubles the data volume.
+        observations = []
+        for line in sdf.split('\n'):
+            fields = line.split(None, 1)
+            if len(fields) != 2:
+                continue
+            key, value = fields[0], fields[1].strip()
+            if key == 'OBS_ID':
+                observations.append({'dur': 0.0, 'bw': None, 'high_dr': False})
+            elif not observations:
+                continue
+            elif key == 'OBS_DUR':
+                observations[-1]['dur'] = int(value) / 1000.0
+            elif key == 'OBS_BW':
+                observations[-1]['bw'] = int(value)
+            elif key == 'OBS_B':
+                observations[-1]['high_dr'] = value in ('HIGH_DR', '2')
+        total = sum(o['dur'] * DRX_SAMPLE_RATES.get(o['bw'], 0) * DRX_BYTES_PER_SAMPLE * (2 if o['high_dr'] else 1)
+                    for o in observations)
+        if not total:
+            continue
+        for line in meta.split('\n'):
+            if '[' in line and ']' in line:
+                sizes[line.split('[', 1)[1].split(']', 1)[0]] = total
+    return sizes
+
+
 def find_arriving(conn):
     """
     Return the observations in DATA_PATH that discover.py is still waiting
@@ -201,6 +259,7 @@ def find_arriving(conn):
     for psr, mjd, files, state, job in discover.scan(conn):
         if state != 'arriving':
             continue
+        expected = expected_sizes(os.path.dirname(files[0]))
         sizes, mtimes = [], []
         for f in files:
             try:
@@ -213,6 +272,8 @@ def find_arriving(conn):
                          'mjd':      mjd,
                          'files':    [os.path.basename(f) for f in files],
                          'size':     sum(sizes),
+                         'expected': sum(expected.get(os.path.basename(f), 0) for f in files) \
+                                     if all(os.path.basename(f) in expected for f in files) else None,
                          'readable': all(os.access(f, os.R_OK) for f in files),
                          'modified': iso(max(mtimes)) if mtimes else None})
     return arriving
@@ -595,14 +656,20 @@ def render(status):
     if arriving:
         body = ["<p>Raw data still being copied in. <code>discover.py</code> queues an observation once its "
                 "files are readable and have been unchanged for %i minutes.</p>" % (MIN_FILE_AGE // 60),
-                "<table><tr><th>Pulsar</th><th class='n'>MJD</th><th class='n'>Files</th><th class='n'>Size</th>"
+                "<table><tr><th>Pulsar</th><th class='n'>MJD</th><th class='n'>Beams</th><th>Copied</th>"
                 "<th>Last changed</th><th>Note</th></tr>"]
         for a in arriving:
-            note = '' if a.get('readable', True) else 'not readable by the pipeline yet'
-            body.append("<tr><td>%s</td><td class='n'>%i</td><td class='n' title='%s'>%i</td><td class='n'>%s</td><td>%s</td>"
+            note = '' if a.get('readable', True) else 'not yet readable'
+            if a.get('expected'):
+                pct = min(100.0, 100.0*a['size']/a['expected'])
+                copied = ("<span class='bar' title='%s of about %s'><span style='width:%.0f%%'></span></span>%.0f%% of %s"
+                          % (format_size(a['size']), format_size(a['expected']), pct, pct, format_size(a['expected'])))
+            else:
+                copied = format_size(a['size'])
+            body.append("<tr><td>%s</td><td class='n'>%i</td><td class='n' title='%s'>%i</td><td>%s</td><td>%s</td>"
                         "<td class='reason'>%s</td></tr>"
                         % (e(a['psr']), a['mjd'], e(', '.join(a['files'])), len(a['files']),
-                           format_size(a['size']), _ago(a['modified']) if a['modified'] else '', note))
+                           copied, _ago(a['modified']) if a['modified'] else '', note))
         body.append("</table>")
     else:
         body = ["<p class='muted'>Nothing is being copied in.</p>"]
