@@ -111,7 +111,7 @@ ssh -L 8080:localhost:80 <head node>
 `report.py --web` writes `index.html` and `status.json` to `WEB_PATH`, so
 `http://<head node>/~pulsar/` shows the state of the pipeline:
 
-- each node: available or correlating, whether reduction is paused, and the
+- each node: up or correlating, whether reduction is paused, and the
   job it is reducing,
 - jobs that need attention (failed or on hold), with the reason,
 - jobs being reduced, the queue in the order `reduce.py` will take it, and
