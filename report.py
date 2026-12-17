@@ -4,6 +4,11 @@
 Report on the status of the pulsar pipeline.  With --web it writes a status
 page (index.html) and the same information as JSON (status.json) to WEB_PATH,
 which the head node's web server publishes as ~pulsar/.
+
+Job directories are on each node's local disk, so a node has to measure the
+progress of its own reductions: --progress counts which of the Makefile's
+final products exist for the jobs reducing on this node and writes the counts
+to PROGRESS_FILE, where --web on any node picks them up.
 """
 
 import os
@@ -11,6 +16,7 @@ import html
 import json
 import time
 import argparse
+from socket import gethostname
 from datetime import datetime, timezone
 
 from common import *
@@ -23,6 +29,15 @@ REFRESH = 300
 
 # How old the page can get before it calls itself stale (seconds).
 STALE_AFTER = 3600
+
+# "... ago" times are shown in bold once they are older than this (seconds).
+BOLD_AFTER = 3600
+
+# A product counts as done once it hasn't changed for this long (seconds).
+SETTLED = 120
+
+# Where each node writes the progress of its reductions (--progress).
+PROGRESS_FILE = os.path.join(DATABASE_PATH, "progress-%s.json")
 
 
 def iso(timestamp):
@@ -41,6 +56,140 @@ def review_link(job):
     return None
 
 
+def _makefile_rules(filename):
+    """
+    Return the explicit rules of a Makefile as {target: [prerequisites]}.
+    Pattern rules, special targets (.PHONY etc.) and variable assignments are
+    skipped.
+    """
+
+    with open(filename, 'r') as fh:
+        text = fh.read().replace('\\\n', ' ')
+    rules = {}
+    for line in text.split('\n'):
+        if not line or line[0] in ('\t', '.', '#', ' ') or ':' not in line:
+            continue
+        target, _, deps = line.partition(':')
+        if deps.startswith('=') or '%' in target:
+            continue
+        for t in target.split():
+            rules[t] = deps.split()
+    return rules
+
+
+def makefile_progress(jobdir, psr):
+    """
+    Return (done, total) for a job: how many of the final products named by
+    the 'all' target of its Makefile exist and have stopped changing.  Groups like 'pfds' are expanded
+    into their files.  This counts files, not work, so it is only a rough
+    guide.  Returns None if there is no Makefile.
+    """
+
+    makefile = os.path.join(jobdir, "Make_%s.psr" % psr)
+    if not os.path.exists(makefile):
+        return None
+    rules = _makefile_rules(makefile)
+
+    products = []
+    for name in rules.get('all', []):
+        # A group is a target without an extension whose prerequisites are
+        # the products themselves (ar, fits, subs, dats, pfds, masks, weights).
+        if '.' not in name and name in rules:
+            products.extend(rules[name])
+        else:
+            products.append(name)
+    products = list(dict.fromkeys(products))
+
+    # A file that is still being written already exists, so only count it
+    # once it has stopped changing.
+    now = time.time()
+    done = 0
+    for p in products:
+        try:
+            if now - os.path.getmtime(os.path.join(jobdir, p)) > SETTLED:
+                done += 1
+        except OSError:
+            pass
+    return done, len(products)
+
+
+def make_is_running(jobdir):
+    """
+    Return True if the make that reduce.py started for a job is still alive
+    (including while regulatejob.py has it stopped).
+    """
+
+    try:
+        with open(os.path.join(jobdir, 'make.pid'), 'r') as fh:
+            os.kill(int(fh.read().strip()), 0)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def make_exit_status(jobdir):
+    """
+    Return make's exit status from make.status, or None if it hasn't
+    finished.
+    """
+
+    try:
+        with open(os.path.join(jobdir, 'make.status'), 'r') as fh:
+            return int(fh.read().strip())
+    except (OSError, ValueError):
+        return None
+
+
+def write_progress():
+    """
+    Measure the progress of the jobs reducing on this node and write it to
+    PROGRESS_FILE: how many final products exist, when the reduction started,
+    whether make is still running, and when this was checked.
+    """
+
+    hostname = gethostname()
+    conn = connect()
+    rows = conn.execute("SELECT * FROM jobs WHERE status='reducing' AND node=?", (hostname,)).fetchall()
+    conn.close()
+
+    progress = {}
+    for row in rows:
+        jobdir = job_dir(row)
+        counts = makefile_progress(jobdir, row['psr'])
+        if counts is None:
+            continue
+        # The Makefile is written when the reduction starts (retries reuse it).
+        started = os.path.getmtime(os.path.join(jobdir, "Make_%s.psr" % row['psr']))
+        progress[str(row['id'])] = {'done':    counts[0],
+                                    'total':   counts[1],
+                                    'started': iso(started),
+                                    'running': make_is_running(jobdir),
+                                    'exit':    make_exit_status(jobdir),
+                                    'checked': iso(time.time())}
+
+    filename = PROGRESS_FILE % hostname
+    tmpname = filename + '.tmp'
+    with open(tmpname, 'w') as fh:
+        json.dump(progress, fh)
+    os.replace(tmpname, filename)
+
+
+def read_progress():
+    """
+    Return the progress written by every node, as {job id: {...}}.
+    """
+
+    progress = {}
+    for hostname in NODES:
+        try:
+            with open(PROGRESS_FILE % hostname, 'r') as fh:
+                for job_id, counts in json.load(fh).items():
+                    progress[int(job_id)] = counts
+        except (OSError, ValueError):
+            pass
+    return progress
+
+
 def collect(days):
     """
     Return the status of the nodes and of every job that is still in progress
@@ -53,6 +202,7 @@ def collect(days):
                                OR status LIKE 'failed-%'
                             ORDER BY mjd, id""", (time.time() - days*86400,)).fetchall()
     conn.close()
+    progress = read_progress()
 
     jobs = []
     position = 0
@@ -72,15 +222,17 @@ def collect(days):
                      'updated': iso(row['updated']),
                      'verdict': VERDICTS.get(row['status'], 'pending'),
                      'queue':   position if row['status'] == 'queued' else None,
-                     'review':  review_link(row)})
+                     'review':  review_link(row),
+                     'progress': progress.get(row['id']) if row['status'] == 'reducing' else None})
 
     nodes = []
     for hostname in sorted(NODES):
-        current = [j['id'] for j in jobs if j['status'] == 'reducing' and j['node'] == hostname]
+        current = [j for j in jobs if j['status'] == 'reducing' and j['node'] == hostname]
         nodes.append({'node':       hostname,
                       'correlator': is_correlator_active(hostname),
                       'paused':     is_paused(hostname),
-                      'jobs':       current})
+                      'jobs':       [j['id'] for j in current],
+                      'pulsars':    [j['psr'] for j in current]})
 
     return {'generated': iso(time.time()), 'nodes': nodes, 'jobs': jobs}
 
@@ -166,6 +318,10 @@ td.idle    { background: var(--status-shutdown-bg); color: var(--text-secondary)
 .summary .error { border-left-color: var(--status-error); } .summary .error b { color: var(--status-error); }
 .summary .booting { border-left-color: var(--status-booting); } .summary .booting b { color: var(--status-booting); }
 .summary .normal { border-left-color: var(--status-normal); } .summary .normal b { color: var(--status-normal); }
+.bar { display: inline-block; vertical-align: middle; width: 120px; height: 8px; margin-right: 8px;
+       border-radius: 4px; background: var(--status-shutdown-bg); box-shadow: inset 0 0 0 1px var(--border-card);
+       overflow: hidden; }
+.bar span { display: block; height: 100%; background: var(--status-booting); }
 .stale { max-width: 1100px; width: calc(100% - 32px); margin: 20px auto 0 auto; padding: 10px 16px;
          border-radius: var(--radius); background: var(--status-error-bg); color: var(--status-error);
          border-left: 3px solid var(--status-error); }
@@ -193,6 +349,29 @@ _THEME_SCRIPT = """
 })();
 """
 
+# Fills in the "... ago" spans the way OpScreen words them ("2 hours, 5
+# minutes"), bold once they are over BOLD_AFTER seconds old, and keeps them
+# current between reloads.
+_AGO_SCRIPT = """
+function ageString(age) {
+  function u(n, w) { return n + ' ' + w + (n == 1 ? '' : 's'); }
+  var d = Math.floor(age / 86400), h = Math.floor(age / 3600) % 24, m = Math.floor(age / 60) % 60;
+  if (d > 0) return u(d, 'day') + ', ' + u(h, 'hour');
+  if (h > 0) return u(h, 'hour') + ', ' + u(m, 'minute');
+  return u(m, 'minute');
+}
+function updateAges() {
+  var spans = document.querySelectorAll('span.ago');
+  for (var i = 0; i < spans.length; i++) {
+    var age = Math.max(0, (Date.now() - Date.parse(spans[i].getAttribute('data-t'))) / 1000);
+    spans[i].textContent = ageString(age) + ' ago';
+    var bold = spans[i].getAttribute('data-bold') !== '0' && age > BOLD_AFTER;
+    spans[i].style.fontWeight = bold ? 'bold' : '';
+  }
+}
+document.addEventListener('DOMContentLoaded', function() { updateAges(); setInterval(updateAges, 30000); });
+""".replace('BOLD_AFTER', str(BOLD_AFTER))
+
 # How each mode is shown.  'combined' jobs have both beam files and are
 # reduced per tuning and with all tunings combined.
 MODE_LABELS = {'combined': 'dual beam', 'single': 'single beam'}
@@ -211,42 +390,98 @@ def _status_class(status):
     return 'error' if status.startswith('failed-') else STATUS_CLASSES.get(status, '')
 
 
+def _reducing_state(job):
+    """
+    Return the status cell for a job in the Reducing table.  A 'reducing' job
+    whose make has finished waits for reduce.py to notice: it then becomes
+    'reduced', or is retried if make failed.
+    """
+
+    progress = job.get('progress')
+    if job['status'] == 'reducing' and progress and not progress.get('running', True):
+        # reduce.py picks this up at its next run (hourly)
+        if progress.get('exit') == 0:
+            return 'booting', 'make done'
+        if progress.get('exit') is not None:
+            return 'warning', 'make failed (%i)' % progress['exit']
+        return 'warning', 'make stopped'
+    if job['status'] == 'reduced':
+        return 'booting', 'waiting to archive'
+    return _status_class(job['status']), html.escape(job['status'])
+
+
+def _ago(timestamp, bold=True):
+    """
+    Return a "... ago" span for an ISO timestamp.  The script in the page
+    fills in the age, as OpScreen does, and (if `bold`) makes it bold once
+    it's over BOLD_AFTER old.  Without the script it shows the time itself.
+    """
+
+    t = html.escape(timestamp)
+    shown = t.replace('T', ' ').rstrip('Z')
+    return "<span class='ago' data-t='%s' data-bold='%i' title='%s UTC'>%s UTC</span>" % (t, bold, shown, shown)
+
+
+# The columns a job table can have: (heading, header class, cell function).
+# A cell function returns (td class, HTML).
+_COLUMNS = {
+    'queue':    ('#',        'n', lambda j: ('n', '%i' % j['queue'])),
+    'id':       ('ID',       'n', lambda j: ('n', '%i' % j['id'])),
+    'psr':      ('Pulsar',   '',  lambda j: ('', html.escape(j['psr']))),
+    'mjd':      ('MJD',      'n', lambda j: ('n', '%i' % j['mjd'])),
+    'mode':     ('Mode',     '',  lambda j: ('', html.escape(MODE_LABELS.get(j['mode'], j['mode'] or '')))),
+    'status':   ('Status',   '',  lambda j: (_status_class(j['status']), html.escape(j['status']))),
+    'node':     ('Node',     '',  lambda j: ('', html.escape(j['node'] or ''))),
+    'progress': ('Products', '',  lambda j: ('', _progress_bar(j.get('progress')))),
+    'retries':  ('Retries',  'n', lambda j: ('n', '%i' % j['retries'] if j['retries'] else '')),
+    'size':     ('Size',     'n', lambda j: ('n', format_size(j['size']) if j['size'] else '')),
+    'updated':  ('Updated',  '',  lambda j: ('', _ago(j['updated']))),
+    'started':  ('Started',  '',  lambda j: ('', _ago(j['progress']['started'], bold=False) if j.get('progress') else '')),
+    'checked':  ('Updated',  '',  lambda j: ('', _ago(j['progress']['checked'] if j.get('progress') else j['updated']))),
+    'state':    ('Status',   '',  lambda j: _reducing_state(j)),
+    'queued':   ('Queued',   '',  lambda j: ('', _ago(j['updated']))),
+    'verdict':  ('Verdict',  '',  lambda j: ('', html.escape(j['verdict']))),
+    'review':   ('Review',   '',  lambda j: ('', "<a href='%s'>page</a>" % html.escape(j['review']) if j['review'] else '')),
+    'reason':   ('Reason',   '',  lambda j: ('reason', html.escape(j['reason'] or ''))),
+}
+
+# Columns that are left out of a table when no job in it has a value.
+_OPTIONAL = ('retries', 'size', 'review', 'reason')
+
+
 def _job_table(jobs, columns):
     """
-    Return the HTML of a job table.  `columns` picks which of the optional
-    columns to show.
+    Return the HTML of a job table with the given columns (keys of _COLUMNS).
     """
 
-    e = html.escape
-    head = ["<th class='n'>ID</th>", "<th>Pulsar</th>", "<th class='n'>MJD</th>", "<th>Mode</th>", "<th>Status</th>"]
-    if 'queue' in columns:
-        head.insert(0, "<th class='n'>#</th>")
-    if 'node' in columns:
-        head.append("<th>Node</th>")
-    head += ["<th class='n'>Retries</th>", "<th class='n'>Size</th>", "<th>Updated (UTC)</th>"]
-    if 'verdict' in columns:
-        head.append("<th>Verdict</th>")
-    head += ["<th>Review</th>", "<th>Reason</th>"]
+    cells = [[_COLUMNS[c][2](j) for c in columns] for j in jobs]
+    keep = [i for i, c in enumerate(columns) if c not in _OPTIONAL or any(row[i][1] for row in cells)]
 
-    out = ["<table><tr>%s</tr>" % ''.join(head)]
-    for j in jobs:
-        cells = ["<td class='n'>%i</td>" % j['id'], "<td>%s</td>" % e(j['psr']), "<td class='n'>%i</td>" % j['mjd'],
-                 "<td>%s</td>" % e(MODE_LABELS.get(j['mode'], j['mode'] or '')),
-                 "<td class='%s'>%s</td>" % (_status_class(j['status']), e(j['status']))]
-        if 'queue' in columns:
-            cells.insert(0, "<td class='n'>%i</td>" % j['queue'])
-        if 'node' in columns:
-            cells.append("<td>%s</td>" % e(j['node'] or ''))
-        cells += ["<td class='n'>%s</td>" % (j['retries'] or ''),
-                  "<td class='n'>%s</td>" % (format_size(j['size']) if j['size'] else ''),
-                  "<td>%s</td>" % e(j['updated'].replace('T', ' ').rstrip('Z'))]
-        if 'verdict' in columns:
-            cells.append("<td>%s</td>" % e(j['verdict']))
-        cells += ["<td>%s</td>" % ("<a href='%s'>page</a>" % e(j['review']) if j['review'] else ''),
-                  "<td class='reason'>%s</td>" % e(j['reason'] or '')]
-        out.append("<tr>%s</tr>" % ''.join(cells))
+    out = ["<table><tr>%s</tr>" % ''.join("<th class='%s'>%s</th>" % (_COLUMNS[columns[i]][1], _COLUMNS[columns[i]][0])
+                                          for i in keep)]
+    for row in cells:
+        out.append("<tr>%s</tr>" % ''.join("<td class='%s'>%s</td>" % row[i] for i in keep))
     out.append("</table>")
     return out
+
+
+def _pct(progress):
+    if not progress or not progress['total']:
+        return None
+    return 100.0*progress['done']/progress['total']
+
+
+def _progress_bar(progress):
+    """
+    Return a progress bar and percentage for a job's progress, or '' if it
+    hasn't been measured.
+    """
+
+    if _pct(progress) is None:
+        return "<span class='muted'>&ndash;</span>"
+    pct = _pct(progress)
+    return ("<span class='bar' title='%i of %i final products, checked %s'><span style='width:%.0f%%'></span></span>%.0f%%"
+            % (progress['done'], progress['total'], html.escape(progress['checked']), pct, pct))
 
 
 def _card(title, count, body):
@@ -269,18 +504,18 @@ def render(status):
     finished = [j for j in jobs if j['status'] in ('completed', 'cleaned', 'discarded')]
     finished.sort(key=lambda j: j['updated'], reverse=True)
 
-    generated = status['generated'].replace('T', ' ').rstrip('Z')
     out = ["<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'>",
            "<meta name='viewport' content='width=device-width, initial-scale=1'>",
            "<meta http-equiv='refresh' content='%i'>" % REFRESH,
            "<title>Pulsar Pipeline</title><style>%s</style><script>%s</script></head><body>" % (_STYLE, _THEME_SCRIPT),
            "<div class='topbar'><h1>LWA Pulsar Pipeline</h1><div class='right'>"
-           "<span>Updated %s UTC</span><a href='review/index.html'>Review</a><a href='status.json'>JSON</a>"
-           "<button class='theme-toggle' id='theme-toggle-btn'>&#9790; Dark</button></div></div>" % e(generated)]
+           "<span>Updated %s</span><a href='review/index.html'>Review</a><a href='status.json'>JSON</a>"
+           "<button class='theme-toggle' id='theme-toggle-btn'>&#9790; Dark</button></div></div>" % _ago(status['generated'])]
     # The page is static, so the browser has to notice when cron stops
     # rewriting it.
     out.append("<div class='stale' id='stale' style='display:none'>This page has not been updated for "
                "<span id='age'></span>. Check the report.py cron job.</div>")
+    out.append("<script>%s</script>" % _AGO_SCRIPT)
     out.append("<script>var gen=Date.parse('%s');var age=(Date.now()-gen)/1000;"
                "if(age>%i){document.getElementById('stale').style.display='block';"
                "document.getElementById('age').textContent=Math.round(age/60)+' minutes';}</script>"
@@ -295,6 +530,7 @@ def render(status):
     body.append("</div>")
     out += _card("Overview", None, body)
 
+    by_id = {j['id']: j.get('progress') for j in jobs}
     body = ["<table><tr><th>Node</th><th>State</th><th>Reducing</th></tr>"]
     for node in status['nodes']:
         if node['correlator']:
@@ -304,7 +540,11 @@ def render(status):
         if node['paused']:
             state, cls = state + ', reduction paused', 'warning'
         if node['jobs']:
-            current = ', '.join('job %i' % i for i in node['jobs'])
+            names = []
+            for job_id, psr in zip(node['jobs'], node['pulsars']):
+                pct = _pct(by_id.get(job_id))
+                names.append(e(psr) + ('' if pct is None else ' (%.0f%%)' % pct))
+            current = ', '.join(names)
         else:
             current = "<span class='muted'>idle</span>"
         body.append("<tr><td>%s</td><td class='%s'>%s</td><td>%s</td></tr>" % (e(node['node']), cls, e(state), current))
@@ -314,14 +554,17 @@ def render(status):
     if attention:
         out += _card("Needs attention", len(attention),
                      ["<p>Failed or held jobs wait for someone to look at them. See Day-to-Day "
-                      "Operation in the README.</p>"] + _job_table(attention, ('node', 'verdict')))
+                      "Operation in the README.</p>"] + _job_table(attention, ('id', 'psr', 'mjd', 'mode', 'status', 'node', 'retries',
+                                                              'updated', 'verdict', 'review', 'reason')))
 
     out += _card("Reducing", len(running),
-                 _job_table(running, ('node',)) if running else ["<p class='muted'>Nothing is being reduced.</p>"])
+                 _job_table(running, ('psr', 'mjd', 'mode', 'node', 'state', 'progress',
+                                                    'retries', 'started', 'checked', 'reason')) if running else ["<p class='muted'>Nothing is being reduced.</p>"])
     out += _card("Queued", len(queued),
-                 _job_table(queued, ('queue',)) if queued else ["<p class='muted'>The queue is empty.</p>"])
+                 _job_table(queued, ('queue', 'psr', 'mjd', 'mode', 'queued', 'reason')) if queued else ["<p class='muted'>The queue is empty.</p>"])
     out += _card("Finished in the last %i days" % status['days'], len(finished),
-                 _job_table(finished, ('node', 'verdict')) if finished else ["<p class='muted'>None.</p>"])
+                 _job_table(finished, ('id', 'psr', 'mjd', 'mode', 'status', 'node', 'size',
+                                                      'updated', 'verdict', 'review', 'reason')) if finished else ["<p class='muted'>None.</p>"])
 
     out.append("</body></html>")
     return '\n'.join(out)
@@ -346,6 +589,11 @@ def write_web(status, root=None):
 
 
 def main(args):
+    if args.progress:
+        write_progress()
+        if not (args.web or args.json):
+            return
+
     status = collect(args.days)
     status['days'] = args.days
 
@@ -383,6 +631,8 @@ if __name__ == "__main__":
                         help='print the report as JSON')
     parser.add_argument('-w', '--web', action='store_true',
                         help='write the status page (index.html) and status.json for the web server')
+    parser.add_argument('-p', '--progress', action='store_true',
+                        help="measure the progress of this node's reductions for the status page")
     parser.add_argument('-o', '--output', type=str,
                         help='directory to write the --web pages to instead of WEB_PATH')
     args = parser.parse_args()

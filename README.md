@@ -114,9 +114,21 @@ ssh -L 8080:localhost:80 <head node>
 - each node: up or correlating, whether reduction is paused, and the
   job it is reducing,
 - jobs that need attention (failed or on hold), with the reason,
-- jobs being reduced, the queue in the order `reduce.py` will take it, and
-  jobs that finished in the last 30 days,
+- jobs being reduced, with a rough progress bar, when each started, and when
+  its node last checked that `make` was still running (bold if that was over
+  an hour ago),
+- the queue in the order `reduce.py` will take it, and jobs that finished in
+  the last 30 days,
 - a link to each job's review page.
+
+The progress bar is the fraction of the final products named by the
+Makefile's `all` target (folds, archives, masks, time series, ...) that exist
+and have stopped changing. It counts files, not work: the first stage
+(`drx2drxi.py` and `writePsrfits2D*.py`) takes hours but makes few products,
+so a job sits near 0% for a while and then moves faster. Job directories are on
+each node's local disk, so every node runs `report.py --progress` to measure
+its own jobs and writes the counts, the start time, and whether `make` is
+still running (or how it exited) to `database/progress-<host>.json`.
 
 Cron rewrites it every 15 minutes, and the page reloads itself in the browser.
 If it hasn't been rewritten for an hour, it says so at the top. Everything is
@@ -140,17 +152,19 @@ Suggested crontab for the `pulsar` user. `reduce.py` and `archive.py` go on
 # every processing node (lwaucf1, 2, 3)
 10 * * * * python3 /home/pulsar/bin/reduce.py  >> /home/pulsar/logs/reduce-$(hostname).out 2>&1
 40 * * * * python3 /home/pulsar/bin/archive.py >> /home/pulsar/logs/archive-$(hostname).out 2>&1
+*/15 * * * * python3 /home/pulsar/bin/report.py --progress >> /home/pulsar/logs/report-$(hostname).out 2>&1
 
 # one node only
 0  * * * * python3 /home/pulsar/bin/discover.py >> /home/pulsar/logs/discover.out 2>&1
 30 * * * * python3 /home/pulsar/bin/clean.py --auto >> /home/pulsar/logs/clean.out 2>&1
-*/15 * * * * python3 /home/pulsar/bin/report.py --web >> /home/pulsar/logs/report.out 2>&1
+2-59/15 * * * * python3 /home/pulsar/bin/report.py --web >> /home/pulsar/logs/report.out 2>&1
 ```
 
 Everything except the status page runs once an hour. A reduction takes about
-10 hours, so checking more often gains little. The offsets let `reduce.py` pick up jobs that
-`discover.py` has just queued, and give `archive.py` the rest of the hour after
-a reduction finishes.
+10 hours, so checking more often gains little. The offsets let `reduce.py`
+pick up jobs that `discover.py` has just queued, and give `archive.py` the rest
+of the hour after a reduction finishes. The status page is rewritten every 15
+minutes, two minutes after each node has measured its progress.
 
 `regulatejob.py` keeps its own entry, as documented in eLWA_job_manager.
 
@@ -355,7 +369,9 @@ Shows the state of each node (correlating, paused, current job) and of every
 job that is still in progress, failed, or changed in the last 30 days.
 `--json` prints the same information as JSON. `--web` writes it as the
 [status page](#status-page) (`index.html` and `status.json` in `WEB_PATH`);
-`-o` writes those somewhere else instead, for testing.
+`-o` writes those somewhere else instead, for testing. `--progress` measures
+the progress of the jobs reducing on this node for the status page (see
+[Status Page](#status-page)).
 
 ### Utility scripts
 

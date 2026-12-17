@@ -2,6 +2,7 @@
 database/PulsarProcessing.db
 database/pipeline.db
 database/pipeline.lock
+database/progress-*.json
 
 # Byte-compiled / optimized / DLL files
 __pycache__/
