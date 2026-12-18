@@ -152,7 +152,9 @@ removes an observation's review page when it deletes the raw data.
   because a file changed in the last `MIN_FILE_AGE` or isn't readable yet.
   How much has been copied is estimated from the session metadata tarballs
   (`LK018_*.tgz`) that come with the data: the SDF's duration, bandwidth and
-  beam type (`HIGH_DR` doubles the size) give the expected file size,
+  beam type (`HIGH_DR` doubles the size) give the expected file size.
+  Observations that have finished copying stay on the list until
+  `discover.py` queues them at its next hourly run,
 - jobs that finished in the last 30 days, with a link to each job's review
   page and whether its reduction has been acknowledged.
 

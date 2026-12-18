@@ -259,12 +259,13 @@ def expected_sizes(pulsardir):
 def find_arriving(conn):
     """
     Return the observations in DATA_PATH that discover.py is still waiting
-    on because their files are being copied in.
+    on because their files are being copied in, and those that have finished
+    copying but that discover.py hasn't queued yet (it runs hourly).
     """
 
     arriving = []
     for psr, mjd, files, state, job in discover.scan(conn):
-        if state != 'arriving':
+        if state not in ('arriving', 'ready'):
             continue
         expected = expected_sizes(os.path.dirname(files[0]))
         sizes, mtimes = [], []
@@ -282,6 +283,7 @@ def find_arriving(conn):
                          'expected': sum(expected.get(os.path.basename(f), 0) for f in files) \
                                      if all(os.path.basename(f) in expected for f in files) else None,
                          'readable': all(os.access(f, os.R_OK) for f in files),
+                         'ready':    state == 'ready',
                          'modified': iso(max(mtimes)) if mtimes else None})
     return arriving
 
@@ -680,13 +682,20 @@ def render(status):
     out += _card("Queued", len(queued),
                  _job_table(queued, ('queue', 'psr', 'mjd', 'mode', 'queued', 'reason')) if queued else ["<p class='muted'>The queue is empty.</p>"])
     if arriving:
-        body = ["<p>Raw data still being copied in. <code>discover.py</code> queues an observation once its "
-                "files are readable and have been unchanged for %i minutes.</p>" % (MIN_FILE_AGE // 60),
+        body = ["<p>Raw data being copied in. <code>discover.py</code> queues an observation at its next "
+                "hourly run once its files are readable and have been unchanged for %i minutes.</p>" % (MIN_FILE_AGE // 60),
                 "<table><tr><th>Pulsar</th><th class='n'>MJD</th><th class='n'>Beams</th><th>Copied</th>"
                 "<th>Last changed</th><th>Note</th></tr>"]
         for a in arriving:
-            note = '' if a.get('readable', True) else 'not yet readable'
-            if a.get('expected'):
+            if a.get('ready'):
+                note = 'copied, waiting for discover.py'
+            elif not a.get('readable', True):
+                note = 'not yet readable'
+            else:
+                note = ''
+            if a.get('ready'):
+                copied = ("<span class='bar'><span style='width:100%%'></span></span>%s" % format_size(a['size']))
+            elif a.get('expected'):
                 pct = min(100.0, 100.0*a['size']/a['expected'])
                 copied = ("<span class='bar' title='%s of about %s'><span style='width:%.0f%%'></span></span>%.0f%% of %s"
                           % (format_size(a['size']), format_size(a['expected']), pct, pct, format_size(a['expected'])))
@@ -695,7 +704,7 @@ def render(status):
             body.append("<tr><td>%s</td><td class='n'>%i</td><td class='n' title='%s'>%i</td><td>%s</td><td>%s</td>"
                         "<td class='reason'>%s</td></tr>"
                         % (e(a['psr']), a['mjd'], e(', '.join(a['files'])), len(a['files']),
-                           copied, _ago(a['modified']) if a['modified'] else '', note))
+                           copied, _ago(a['modified'], bold=not a.get('ready')) if a['modified'] else '', note))
         body.append("</table>")
     else:
         body = ["<p class='muted'>Nothing is being copied in.</p>"]
