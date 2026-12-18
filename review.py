@@ -186,7 +186,7 @@ def summarize(dirname, psr, mjd, raw_files=None):
     """
 
     catalog = load_catalog(psr)
-    summary = {'psr': psr, 'mjd': mjd, 'generated': datetime.now(tz=timezone.utc).strftime('%Y-%m-%d %H:%M UTC'),
+    summary = {'psr': psr, 'mjd': mjd, 'generated': _stamp(),
                'catalog': catalog, 'folds': [], 'headers': [], 'flags': []}
     flags = summary['flags']
 
@@ -260,6 +260,16 @@ def summarize(dirname, psr, mjd, raw_files=None):
     return summary
 
 
+def _stamp(timestamp=None):
+    """
+    Return a time (default now) as it is shown on the review pages.
+    """
+
+    if timestamp is None:
+        timestamp = time.time()
+    return datetime.fromtimestamp(timestamp, tz=timezone.utc).strftime('%Y-%m-%d %H:%M UTC')
+
+
 def page_dir(psr, mjd, job_id=None, root=None):
     root = REVIEW_PATH if root is None else root
     name = str(mjd) if job_id is None else "%i_job%i" % (mjd, job_id)
@@ -328,10 +338,7 @@ def write_page(summary, dirname, outdir):
             if fold['image']:
                 shutil.copy2(os.path.join(dirname, fold['image']), os.path.join(outdir, fold['image']))
 
-    tmpname = os.path.join(outdir, '.summary.json.tmp')
-    with open(tmpname, 'w') as fh:
-        json.dump(summary, fh, indent=2)
-    os.replace(tmpname, os.path.join(outdir, 'summary.json'))
+    write_atomic(os.path.join(outdir, 'summary.json'), json.dumps(summary, indent=2))
 
     e = html.escape
     psr, mjd = summary['psr'], summary['mjd']
@@ -385,10 +392,7 @@ def write_page(summary, dirname, outdir):
                        % (e(f['image']), e(f['image']), e(f['name']), e(f['name'])))
     out.append("</div></body></html>")
 
-    tmpname = os.path.join(outdir, '.index.html.tmp')
-    with open(tmpname, 'w') as fh:
-        fh.write('\n'.join(out))
-    os.replace(tmpname, os.path.join(outdir, 'index.html'))
+    write_atomic(os.path.join(outdir, 'index.html'), '\n'.join(out))
 
 
 def write_review(job, jobdir):
@@ -450,7 +454,7 @@ def mark_requeued(job):
     Note on a job's review page that it has been queued to be reduced again.
     """
 
-    if _update_page(job, ack=None, requeued=datetime.now(tz=timezone.utc).strftime('%Y-%m-%d %H:%M UTC')):
+    if _update_page(job, ack=None, requeued=_stamp()):
         build_index()
 
 
@@ -466,7 +470,7 @@ def acknowledge(conn, job_id, by=None, note=None, undo=False):
     if job is None:
         print("Job %i does not exist" % job_id)
         return False
-    label = "Job %i (%s, MJD %i)" % (job['id'], job['psr'], job['mjd'])
+    label = job_label(job)
     if job['status'] not in ('reduced', 'completed'):
         print("%s is '%s'; only reduced or completed jobs can be %s" \
               % (label, job['status'], 'unacknowledged' if undo else 'acknowledged'))
@@ -488,7 +492,7 @@ def acknowledge(conn, job_id, by=None, note=None, undo=False):
     if undo:
         ack = None
     else:
-        ack = {'time': datetime.fromtimestamp(now, tz=timezone.utc).strftime('%Y-%m-%d %H:%M UTC'),
+        ack = {'time': _stamp(now),
                'by': values[1], 'note': note}
     if not _update_page(job, ack=ack):
         print("%s has no review page" % label)
@@ -524,7 +528,7 @@ def build_index(root=None):
            "Raw data are kept until a reduction is acknowledged.</p>"
            % (len(summaries), sum(1 for s in summaries if s.get('job_id') is not None and not s.get('ack')),
               sum(1 for s in summaries if s['flags']),
-              datetime.now(tz=timezone.utc).strftime('%Y-%m-%d %H:%M UTC')),
+              _stamp()),
            "<table><tr><th class='l'>Pulsar</th><th>MJD</th><th>Job</th><th class='l'>Mode</th><th class='l'>Acknowledged</th>"
            "<th>Timing S/N (min&ndash;max)</th><th>Most flagged</th><th>Combined &Delta;P / &sigma;</th><th class='l'>Flags</th></tr>"]
     for s in summaries:
@@ -549,10 +553,7 @@ def build_index(root=None):
     out.append("</table></body></html>")
 
     os.makedirs(root, exist_ok=True)
-    tmpname = os.path.join(root, '.index.html.tmp')
-    with open(tmpname, 'w') as fh:
-        fh.write('\n'.join(out))
-    os.replace(tmpname, os.path.join(root, 'index.html'))
+    write_atomic(os.path.join(root, 'index.html'), '\n'.join(out))
 
 
 def main(args):

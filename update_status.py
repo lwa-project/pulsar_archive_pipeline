@@ -6,8 +6,6 @@ fixing the problem that made it fail.
 """
 
 import os
-import sys
-import time
 import argparse
 
 from common import *

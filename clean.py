@@ -69,16 +69,18 @@ def show_attention(conn):
     """
 
     print("== Needs attention")
-    rows = conn.execute("SELECT * FROM jobs WHERE status LIKE 'failed-%' OR status='hold' ORDER BY updated").fetchall()
+    rows = conn.execute("SELECT * FROM jobs WHERE status IN (%s) ORDER BY updated" % ','.join('?'*len(ATTENTION_STATUSES)),
+                        ATTENTION_STATUSES).fetchall()
     for job in rows:
         print("  %4i  %-12s MJD %i  %-10s for %-9s  %s" % (job['id'], job['psr'], job['mjd'], job['status'],
                                                          age(job['updated']), job['reason'] or ''))
-    for job in conn.execute("SELECT * FROM jobs WHERE status='reducing' AND updated<?",
-                            (time.time()-LONG_REDUCTION,)).fetchall():
+    long_running = conn.execute("SELECT * FROM jobs WHERE status='reducing' AND updated<?",
+                                (time.time()-LONG_REDUCTION,)).fetchall()
+    for job in long_running:
         paused = " (paused for correlation)" if is_paused(job['node']) else ""
         print("  %4i  %-12s MJD %i  reducing on %s for %s%s" % (job['id'], job['psr'], job['mjd'], job['node'],
                                                               age(job['updated']), paused))
-    if not rows:
+    if not rows and not long_running:
         print("  nothing")
     print("")
 

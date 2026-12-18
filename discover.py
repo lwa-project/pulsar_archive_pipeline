@@ -106,6 +106,16 @@ def classify(files):
     return 'queued', 'combined', files[0], files[1], None
 
 
+def find_job(conn, files):
+    """
+    Return the job (id, status) that uses any of these raw files, or None.
+    """
+
+    marks = ','.join('?'*len(files))
+    return conn.execute("SELECT id, status FROM jobs WHERE file1 IN (%s) OR file2 IN (%s)" % (marks, marks),
+                        files+files).fetchone()
+
+
 def scan(conn, skip=None, pending=None, now=None):
     """
     Look at every observation in DATA_PATH and decide what discover.py would
@@ -132,9 +142,7 @@ def scan(conn, skip=None, pending=None, now=None):
             continue
 
         for mjd, files in group_observations(find_raw_files(pulsardir)):
-            job = conn.execute("SELECT id, status FROM jobs WHERE file1 IN (%s) OR file2 IN (%s)" \
-                               % (','.join('?'*len(files)), ','.join('?'*len(files))),
-                               files+files).fetchone()
+            job = find_job(conn, files)
             if job is not None:
                 state = 'known'
             elif any(f in pending for f in files):
@@ -187,9 +195,7 @@ def main(args):
         # (e.g. one run by hand) added the observation in the meantime.
         # file1 is also UNIQUE in the database.
         with job_lock():
-            if conn.execute("SELECT id FROM jobs WHERE file1 IN (%s) OR file2 IN (%s)" \
-                            % (','.join('?'*len(files)), ','.join('?'*len(files))),
-                            files+files).fetchone() is not None:
+            if find_job(conn, files) is not None:
                 continue
             conn.execute("""INSERT INTO jobs (psr, mjd, file1, file2, mode, status, reason, created, updated)
                             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",

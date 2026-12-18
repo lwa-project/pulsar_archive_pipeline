@@ -9,7 +9,6 @@ the results to the LWA Pulsar Archive.
 import os
 import sys
 import glob
-import time
 import shutil
 import subprocess
 import argparse
@@ -93,7 +92,7 @@ def main(args):
                 print("Job %i: review flags: %s" % (job['id'], '; '.join(summary['flags'])))
         except Exception as e:
             print("Job %i: could not build the review page: %s" % (job['id'], e))
-            
+
         pulsardir = os.path.dirname(jobdir)
         cmd = ['rsync', '-rP', '--bwlimit=50000',
                '--exclude=make.pid', '--exclude=make.status', '--exclude=archive.log', '--exclude=archive.err',

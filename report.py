@@ -19,7 +19,6 @@ import time
 import tarfile
 import argparse
 from socket import gethostname
-from datetime import datetime, timezone
 
 from common import *
 import review
@@ -42,10 +41,6 @@ SETTLED = 120
 
 # Where each node writes the progress of its reductions (--progress).
 PROGRESS_FILE = os.path.join(DATABASE_PATH, "progress-%s.json")
-
-
-def iso(timestamp):
-    return datetime.fromtimestamp(timestamp, tz=timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
 
 
 def review_link(job):
@@ -84,9 +79,9 @@ def _makefile_rules(filename):
 def makefile_progress(jobdir, psr):
     """
     Return (done, total) for a job: how many of the final products named by
-    the 'all' target of its Makefile exist and have stopped changing.  Groups like 'pfds' are expanded
-    into their files.  This counts files, not work, so it is only a rough
-    guide.  Returns None if there is no Makefile.
+    the 'all' target of its Makefile exist and have stopped changing.  Groups
+    like 'pfds' are expanded into their files.  This counts files, not work,
+    so it is only a rough guide.  Returns None if there is no Makefile.
     """
 
     makefile = os.path.join(jobdir, "Make_%s.psr" % psr)
@@ -117,33 +112,6 @@ def makefile_progress(jobdir, psr):
     return done, len(products)
 
 
-def make_is_running(jobdir):
-    """
-    Return True if the make that reduce.py started for a job is still alive
-    (including while regulatejob.py has it stopped).
-    """
-
-    try:
-        with open(os.path.join(jobdir, 'make.pid'), 'r') as fh:
-            os.kill(int(fh.read().strip()), 0)
-        return True
-    except (OSError, ValueError):
-        return False
-
-
-def make_exit_status(jobdir):
-    """
-    Return make's exit status from make.status, or None if it hasn't
-    finished.
-    """
-
-    try:
-        with open(os.path.join(jobdir, 'make.status'), 'r') as fh:
-            return int(fh.read().strip())
-    except (OSError, ValueError):
-        return None
-
-
 def write_progress():
     """
     Measure the progress of the jobs reducing on this node and write it to
@@ -162,7 +130,7 @@ def write_progress():
     progress = {}
     if reduced and find_script_pids(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'archive.py')):
         for row in reduced:
-            progress[str(row['id'])] = {'archiving': True, 'checked': iso(time.time())}
+            progress[str(row['id'])] = {'archiving': True, 'checked': iso_utc(time.time())}
 
     for row in rows:
         jobdir = job_dir(row)
@@ -173,16 +141,12 @@ def write_progress():
         started = os.path.getmtime(os.path.join(jobdir, "Make_%s.psr" % row['psr']))
         progress[str(row['id'])] = {'done':    counts[0],
                                     'total':   counts[1],
-                                    'started': iso(started),
+                                    'started': iso_utc(started),
                                     'running': make_is_running(jobdir),
                                     'exit':    make_exit_status(jobdir),
-                                    'checked': iso(time.time())}
+                                    'checked': iso_utc(time.time())}
 
-    filename = PROGRESS_FILE % hostname
-    tmpname = filename + '.tmp'
-    with open(tmpname, 'w') as fh:
-        json.dump(progress, fh)
-    os.replace(tmpname, filename)
+    write_atomic(PROGRESS_FILE % hostname, json.dumps(progress))
 
 
 def read_progress():
@@ -285,8 +249,20 @@ def find_arriving(conn):
                                      if all(os.path.basename(f) in expected for f in files) else None,
                          'readable': all(os.access(f, os.R_OK) for f in files),
                          'ready':    state == 'ready',
-                         'modified': iso(max(mtimes)) if mtimes else None})
+                         'modified': iso_utc(max(mtimes)) if mtimes else None})
     return arriving
+
+
+def node_state(node):
+    """
+    Return a node's state as shown in reports: 'up' or 'correlating', plus
+    whether regulatejob.py has its reduction paused.
+    """
+
+    state = 'correlating' if node['correlator'] else 'up'
+    if node['paused']:
+        state += ', reduction paused'
+    return state
 
 
 def collect(days):
@@ -297,9 +273,9 @@ def collect(days):
 
     conn = connect()
     rows = conn.execute("""SELECT * FROM jobs
-                            WHERE updated>? OR status IN ('queued', 'reducing', 'reduced', 'hold')
-                               OR status LIKE 'failed-%'
-                            ORDER BY mjd, id""", (time.time() - days*86400,)).fetchall()
+                            WHERE updated>? OR status NOT IN (%s)
+                            ORDER BY mjd, id""" % ','.join('?'*len(FINISHED_STATUSES)),
+                         [time.time() - days*86400] + FINISHED_STATUSES).fetchall()
     try:
         arriving = find_arriving(conn)
     except Exception as e:
@@ -324,13 +300,13 @@ def collect(days):
                      'node':    row['node'],
                      'size':    row['size'],
                      'retries': max(row['attempts'] - 1, 0),
-                     'updated': iso(row['updated']),
+                     'updated': iso_utc(row['updated']),
                      'verdict': VERDICTS.get(row['status'], 'pending'),
                      'queue':   position if row['status'] == 'queued' else None,
                      'review':  review_link(row),
-                     'acked':   iso(row['acked']) if row['acked'] else None,
+                     'acked':   iso_utc(row['acked']) if row['acked'] else None,
                      'ack_note': row['ack_note'],
-                     'progress': progress.get(row['id']) if row['status'] in ('reducing', 'reduced') else None})
+                     'progress': progress.get(row['id']) if row['status'] in REDUCING_STATUSES else None})
 
     nodes = []
     for hostname in sorted(NODES):
@@ -341,7 +317,7 @@ def collect(days):
                       'jobs':       [j['id'] for j in current],
                       'pulsars':    [j['psr'] for j in current]})
 
-    return {'generated': iso(time.time()), 'nodes': nodes, 'jobs': jobs, 'arriving': arriving}
+    return {'generated': iso_utc(time.time()), 'nodes': nodes, 'jobs': jobs, 'arriving': arriving}
 
 
 # Styling follows the LWA OpScreen pages (colors, cards, status cells, and the
@@ -499,7 +475,7 @@ STATUS_CLASSES = {'queued':    'idle',
 
 
 def _status_class(status):
-    return 'error' if status.startswith('failed-') else STATUS_CLASSES.get(status, '')
+    return 'error' if status in FAILED_STATUSES else STATUS_CLASSES.get(status, '')
 
 
 def _with_tip(text, lines):
@@ -521,7 +497,6 @@ def _reducing_state(job):
     """
 
     progress = job.get('progress') or {}
-    tip = []
     if job['status'] == 'reducing' and not progress.get('running', True):
         # reduce.py picks this up at its next run (hourly)
         if progress.get('exit') == 0:
@@ -534,9 +509,7 @@ def _reducing_state(job):
         cls, label = ('normal', 'archiving') if progress.get('archiving') else ('booting', 'reduced')
     else:
         cls, label = _status_class(job['status']), html.escape(job['status'])
-    if job.get('reason'):
-        tip.append(job['reason'])
-    return cls, _with_tip(label, tip)
+    return cls, _with_tip(label, [job['reason']] if job.get('reason') else [])
 
 
 def _ack_cell(job):
@@ -623,9 +596,9 @@ def _progress_bar(progress):
     hasn't been measured.
     """
 
-    if _pct(progress) is None:
-        return "<span class='muted'>&ndash;</span>"
     pct = _pct(progress)
+    if pct is None:
+        return "<span class='muted'>&ndash;</span>"
     return ("<span class='bar' title='%i of %i final products, checked %s'><span style='width:%.0f%%'></span></span>%.0f%%"
             % (progress['done'], progress['total'], html.escape(progress['checked']), pct, pct))
 
@@ -644,10 +617,10 @@ def render(status):
 
     e = html.escape
     jobs = status['jobs']
-    attention = [j for j in jobs if j['status'].startswith('failed-') or j['status'] == 'hold']
-    running = [j for j in jobs if j['status'] in ('reducing', 'reduced')]
+    attention = [j for j in jobs if j['status'] in ATTENTION_STATUSES]
+    running = [j for j in jobs if j['status'] in REDUCING_STATUSES]
     queued = [j for j in jobs if j['status'] == 'queued']
-    finished = [j for j in jobs if j['status'] in ('completed', 'cleaned', 'discarded')]
+    finished = [j for j in jobs if j['status'] in FINISHED_STATUSES]
     finished.sort(key=lambda j: j['updated'], reverse=True)
 
     out = ["<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'>",
@@ -679,12 +652,8 @@ def render(status):
 
     body = ["<table><tr><th>Node</th><th>State</th><th>Reducing</th></tr>"]
     for node in status['nodes']:
-        if node['correlator']:
-            state, cls = 'correlating', 'warning'
-        else:
-            state, cls = 'up', 'normal'
-        if node['paused']:
-            state, cls = state + ', reduction paused', 'warning'
+        state = node_state(node)
+        cls = 'normal' if state == 'up' else 'warning'
         if node['pulsars']:
             current = ', '.join(e(psr) for psr in node['pulsars'])
         else:
@@ -750,13 +719,8 @@ def write_web(status, root=None):
 
     root = WEB_PATH if root is None else root
     os.makedirs(root, exist_ok=True)
-    for name, content in (('status.json', json.dumps(status, indent=2)),
-                          ('index.html', render(status))):
-        tmpname = os.path.join(root, '.%s.tmp' % name)
-        with open(tmpname, 'w') as fh:
-            fh.write(content)
-        os.chmod(tmpname, 0o644)
-        os.replace(tmpname, os.path.join(root, name))
+    write_atomic(os.path.join(root, 'status.json'), json.dumps(status, indent=2), mode=0o644)
+    write_atomic(os.path.join(root, 'index.html'), render(status), mode=0o644)
 
 
 def main(args):
@@ -775,10 +739,7 @@ def main(args):
     else:
         print("Nodes:")
         for node in status['nodes']:
-            state = 'correlating' if node['correlator'] else 'up'
-            if node['paused']:
-                state += ', reduction paused'
-            print("  %-8s %-30s %s" % (node['node'], state,
+            print("  %-8s %-30s %s" % (node['node'], node_state(node),
                                        'job %s' % ','.join(str(j) for j in node['jobs']) if node['jobs'] else 'idle'))
         print("")
         print("Jobs:")

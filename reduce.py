@@ -42,16 +42,6 @@ def describe_failure(jobdir, exit_code):
     return "make target %s failed" % target
 
 
-def pid_is_running(jobdir):
-    try:
-        with open(os.path.join(jobdir, 'make.pid'), 'r') as fh:
-            pid = int(fh.read().strip())
-        os.kill(pid, 0)
-        return True
-    except (OSError, ValueError):
-        return False
-
-
 def processes_in(jobdir):
     """
     Return the PIDs of any processes whose working directory is in jobdir.
@@ -78,15 +68,13 @@ def check_running(conn, hostname, config, may_retry=True):
     running = 0
     for job in conn.execute("SELECT * FROM jobs WHERE status='reducing' AND node=?", (hostname,)).fetchall():
         jobdir = job_dir(job)
-        statusfile = os.path.join(jobdir, 'make.status')
-        if os.path.exists(statusfile):
-            with open(statusfile, 'r') as fh:
-                exit_code = int(fh.read().strip() or -1)
+        exit_code = make_exit_status(jobdir)
+        if exit_code is not None:
             if exit_code == 0:
                 set_status(conn, job, 'reduced')
                 continue
             failure = describe_failure(jobdir, exit_code)
-        elif pid_is_running(jobdir):
+        elif make_is_running(jobdir):
             size = get_dir_size(jobdir)
             with job_lock():
                 conn.execute("UPDATE jobs SET size=? WHERE id=?", (size, job['id']))
@@ -213,7 +201,7 @@ def start_job(conn, job, hostname, config):
     with job_lock():
         conn.execute("UPDATE jobs SET attempts=1 WHERE id=?", (job['id'],))
         conn.commit()
-    print("Job %i (%s, MJD %i): started %s reduction in %s" % (job['id'], job['psr'], job['mjd'], job['mode'], jobdir))
+    print("%s: started %s reduction in %s" % (job_label(job), job['mode'], jobdir))
     return True
 
 

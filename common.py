@@ -9,16 +9,19 @@ import fcntl
 import sqlite3
 import contextlib
 from socket import gethostname
+from datetime import datetime, timezone
 
 __version__ = "0.3"
 __all__ = ['DATA_PATH', 'DATABASE_PATH', 'DATABASE', 'PULSARS_DATABASE', 'SKIP_FILE',
            'TZPAR_PATH', 'SCRIPT_PATH', 'RDQ_PATH', 'PAUSED_PIDS_PATH', 'CORRELATOR_FLAG_PATHS',
            'ARCHIVE_HOST', 'ARCHIVE_PATH', 'WEB_PATH', 'REVIEW_PATH', 'NODES', 'LARGE_PULSARS', 'LARGE_NODES',
            'MAX_SIZE_DIFF', 'MAX_JOB_SIZE', 'MIN_FILE_AGE', 'MAX_RETRIES', 'RAW_RETENTION',
-           'STATUSES', 'FAILED_STATUSES', 'VERDICTS', 'JOB_LOCK',
-           'connect', 'job_lock', 'set_status', 'find_script_pids', 'exit_if_running',
+           'FAILED_STATUSES', 'ATTENTION_STATUSES', 'REDUCING_STATUSES', 'FINISHED_STATUSES',
+           'VERDICTS', 'JOB_LOCK',
+           'connect', 'job_lock', 'set_status', 'job_label', 'find_script_pids', 'exit_if_running',
            'get_pending_deletions', 'is_correlator_active', 'is_paused',
-           'get_dir_size', 'format_size', 'job_dir', 'reduction_env']
+           'get_dir_size', 'format_size', 'job_dir', 'reduction_env',
+           'make_is_running', 'make_exit_status', 'write_atomic', 'iso_utc']
 
 
 _BASE_PATH = os.path.dirname(os.path.abspath(__file__))
@@ -95,14 +98,18 @@ MAX_RETRIES = 3
 # observation before queuing it for deletion
 RAW_RETENTION = 1 * 86400
 
-# Job statuses, in the order a job normally moves through them
-STATUSES = ['queued', 'reducing', 'reduced', 'completed', 'cleaned', 'hold', 'discarded']
-
-# Failure statuses and what they mean
+# A job normally moves queued -> reducing -> reduced -> completed -> cleaned.
+# Failure statuses, and what they mean:
 FAILED_STATUSES = {'failed-obs': 'observation problem; the raw data is not usable',
                    'failed-r':   'reduction (make) failed',
                    'failed-v':   'output validation failed',
                    'failed-a':   'archiving (rsync) failed'}
+
+# How the statuses are grouped in reports: jobs waiting for someone to look
+# at them, jobs still on a node, and jobs that are done with.
+ATTENTION_STATUSES = list(FAILED_STATUSES) + ['hold']
+REDUCING_STATUSES = ['reducing', 'reduced']
+FINISHED_STATUSES = ['completed', 'cleaned', 'discarded']
 
 # What each status means for pulsar_monitoring
 VERDICTS = {'queued':     'pending',
@@ -204,7 +211,7 @@ def set_status(conn, job, status, reason=None, expect=None, quiet=False, **colum
                            % (', '.join(sets), ','.join('?'*len(expect))), params)
         conn.commit()
 
-    label = "Job %i (%s, MJD %i)" % (job['id'], job['psr'], job['mjd'])
+    label = job_label(job)
     if cur.rowcount == 0:
         if not quiet:
             print("%s: not changed to %s, its status is no longer %s" % (label, status, ' or '.join(expect)))
@@ -212,6 +219,14 @@ def set_status(conn, job, status, reason=None, expect=None, quiet=False, **colum
     if not quiet:
         print("%s: %s%s" % (label, status, '' if reason is None else ' - %s' % reason))
     return True
+
+
+def job_label(job):
+    """
+    Return how a job is named in messages: "Job 12 (B0329+54, MJD 60703)".
+    """
+
+    return "Job %i (%s, MJD %i)" % (job['id'], job['psr'], job['mjd'])
 
 
 # Columns added to the jobs table since it was first created, with their
@@ -372,3 +387,55 @@ def job_dir(job):
     """
 
     return os.path.join(job['workdir'], job['psr'], str(job['mjd']))
+
+
+def make_is_running(jobdir):
+    """
+    Return True if the make that reduce.py started in a job directory is still
+    alive (including while regulatejob.py has it stopped).
+    """
+
+    try:
+        with open(os.path.join(jobdir, 'make.pid'), 'r') as fh:
+            os.kill(int(fh.read().strip()), 0)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def make_exit_status(jobdir):
+    """
+    Return make's exit status from make.status in a job directory, None if
+    make hasn't finished, or -1 if the status file can't be read.
+    """
+
+    try:
+        with open(os.path.join(jobdir, 'make.status'), 'r') as fh:
+            return int(fh.read().strip())
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        return -1
+
+
+def write_atomic(filename, text, mode=None):
+    """
+    Write a file under a temporary name and then rename it, so that anything
+    reading it (e.g. the web server) never sees it half written.  `mode`, if
+    given, is applied before the rename.
+    """
+
+    tmpname = os.path.join(os.path.dirname(filename), '.%s.tmp' % os.path.basename(filename))
+    with open(tmpname, 'w') as fh:
+        fh.write(text)
+    if mode is not None:
+        os.chmod(tmpname, mode)
+    os.replace(tmpname, filename)
+
+
+def iso_utc(timestamp):
+    """
+    Return a Unix time as an ISO 8601 UTC string, e.g. 2026-12-18T13:21:00Z.
+    """
+
+    return datetime.fromtimestamp(timestamp, tz=timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
