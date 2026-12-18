@@ -12,11 +12,9 @@ to PROGRESS_FILE, where --web on any node picks them up.
 """
 
 import os
-import glob
 import html
 import json
 import time
-import tarfile
 import argparse
 from socket import gethostname
 
@@ -165,62 +163,6 @@ def read_progress():
     return progress
 
 
-# DRX sample rate (Hz) for each SDF OBS_BW filter code
-DRX_SAMPLE_RATES = {1: 250e3, 2: 500e3, 3: 1e6, 4: 2e6, 5: 4.9e6, 6: 9.8e6, 7: 19.6e6}
-
-# A DRX beam file holds 4 streams (2 tunings x 2 polarizations) of 4128-byte
-# frames, each carrying 4096 samples.
-DRX_BYTES_PER_SAMPLE = 4 * 4128 / 4096.0
-
-
-def expected_sizes(pulsardir):
-    """
-    Return {raw file name: expected size in bytes} for the raw files in a
-    pulsar directory, from the session metadata tarballs (LK018_*.tgz) that
-    are copied with them: the SDF gives each observation's duration and
-    bandwidth (and whether the beam is HIGH_DR), and the metadata file names
-    the raw file it produced.
-    """
-
-    sizes = {}
-    for tgz in glob.glob(os.path.join(pulsardir, '*.tgz')):
-        try:
-            with tarfile.open(tgz, 'r:gz') as tf:
-                name = os.path.basename(tgz)[:-4]
-                sdf = tf.extractfile(name + '.txt').read().decode('ascii', 'replace')
-                meta = tf.extractfile(name + '_metadata.txt').read().decode('ascii', 'replace')
-        except (OSError, KeyError, tarfile.TarError, AttributeError):
-            continue
-
-        # Collect each observation's duration, bandwidth, and beam type.  A
-        # HIGH_DR beam ('HIGH_DR' or '2') records 8-bit samples instead of 4-bit,
-        # which doubles the data volume.
-        observations = []
-        for line in sdf.split('\n'):
-            fields = line.split(None, 1)
-            if len(fields) != 2:
-                continue
-            key, value = fields[0], fields[1].strip()
-            if key == 'OBS_ID':
-                observations.append({'dur': 0.0, 'bw': None, 'high_dr': False})
-            elif not observations:
-                continue
-            elif key == 'OBS_DUR':
-                observations[-1]['dur'] = int(value) / 1000.0
-            elif key == 'OBS_BW':
-                observations[-1]['bw'] = int(value)
-            elif key == 'OBS_B':
-                observations[-1]['high_dr'] = value in ('HIGH_DR', '2')
-        total = sum(o['dur'] * DRX_SAMPLE_RATES.get(o['bw'], 0) * DRX_BYTES_PER_SAMPLE * (2 if o['high_dr'] else 1)
-                    for o in observations)
-        if not total:
-            continue
-        for line in meta.split('\n'):
-            if '[' in line and ']' in line:
-                sizes[line.split('[', 1)[1].split(']', 1)[0]] = total
-    return sizes
-
-
 def find_arriving(conn):
     """
     Return the observations in DATA_PATH that discover.py is still waiting
@@ -232,7 +174,7 @@ def find_arriving(conn):
     for psr, mjd, files, state, job in discover.scan(conn):
         if state not in ('arriving', 'ready'):
             continue
-        expected = expected_sizes(os.path.dirname(files[0]))
+        expected = discover.expected_sizes(os.path.dirname(files[0]))
         sizes, mtimes = [], []
         for f in files:
             try:
