@@ -33,7 +33,8 @@ REFRESH = 300
 # How old the page can get before it calls itself stale (seconds).
 STALE_AFTER = 3600
 
-# "... ago" times are shown in bold once they are older than this (seconds).
+# The page shows some "... ago" times in bold once they are older than this
+# (seconds); which ones is up to _AGO_SCRIPT.
 BOLD_AFTER = 3600
 
 # A product counts as done once it hasn't changed for this long (seconds).
@@ -457,9 +458,13 @@ _THEME_SCRIPT = """
 """
 
 # Fills in the "... ago" spans the way OpScreen words them ("2 hours, 5
-# minutes"), bold once they are over BOLD_AFTER seconds old, and keeps them
-# current between reloads.
+# minutes") and keeps them current between reloads.  Each span says what its
+# time is (data-what); the times that should keep moving (the page itself, a
+# reduction's progress check, a failed job's last change and a file still
+# being copied in) are bold once they are over BOLD_AFTER seconds old.
+# Waiting in the queue, finishing or being acknowledged long ago is normal.
 _AGO_SCRIPT = """
+var BOLD_WHEN_OLD = {'generated': 1, 'checked': 1, 'updated': 1, 'changed': 1};
 function ageString(age) {
   function u(n, w) { return n + ' ' + w + (n == 1 ? '' : 's'); }
   var d = Math.floor(age / 86400), h = Math.floor(age / 3600) % 24, m = Math.floor(age / 60) % 60;
@@ -472,7 +477,7 @@ function updateAges() {
   for (var i = 0; i < spans.length; i++) {
     var age = Math.max(0, (Date.now() - Date.parse(spans[i].getAttribute('data-t'))) / 1000);
     spans[i].textContent = ageString(age) + ' ago';
-    var bold = spans[i].getAttribute('data-bold') !== '0' && age > BOLD_AFTER;
+    var bold = BOLD_WHEN_OLD[spans[i].getAttribute('data-what')] && age > BOLD_AFTER;
     spans[i].style.fontWeight = bold ? 'bold' : '';
   }
 }
@@ -542,22 +547,23 @@ def _ack_cell(job):
     """
 
     if job['acked']:
-        return 'normal', "<span title='%s'>%s</span>" % (html.escape(job['ack_note'] or ''), _ago(job['acked'], bold=False))
+        return 'normal', "<span title='%s'>%s</span>" % (html.escape(job['ack_note'] or ''), _ago(job['acked'], 'acked'))
     if job['status'] == 'completed':
         return 'booting', 'awaiting'
     return '', ''
 
 
-def _ago(timestamp, bold=True):
+def _ago(timestamp, what):
     """
-    Return a "... ago" span for an ISO timestamp.  The script in the page
-    fills in the age, as OpScreen does, and (if `bold`) makes it bold once
-    it's over BOLD_AFTER old.  Without the script it shows the time itself.
+    Return a "... ago" span for an ISO timestamp.  `what` says what the time
+    is (e.g. 'queued' or 'checked'); the script in the page fills in the age,
+    as OpScreen does, and decides from `what` whether an old time is shown in
+    bold.  Without the script it shows the time itself.
     """
 
     t = html.escape(timestamp)
     shown = t.replace('T', ' ').rstrip('Z')
-    return "<span class='ago' data-t='%s' data-bold='%i' title='%s UTC'>%s UTC</span>" % (t, bold, shown, shown)
+    return "<span class='ago' data-t='%s' data-what='%s' title='%s UTC'>%s UTC</span>" % (t, html.escape(what), shown, shown)
 
 
 # The columns a job table can have: (heading, header class, cell function).
@@ -573,12 +579,12 @@ _COLUMNS = {
     'progress': ('Products', '',  lambda j: ('', _progress_bar(j.get('progress')))),
     'retries':  ('Retries',  'n', lambda j: ('n', '%i' % j['retries'] if j['retries'] else '')),
     'size':     ('Size',     'n', lambda j: ('n', format_size(j['size']) if j['size'] else '')),
-    'updated':  ('Updated',  '',  lambda j: ('', _ago(j['updated']))),
-    'finished': ('Updated',  '',  lambda j: ('', _ago(j['updated'], bold=False))),
-    'started':  ('Started',  '',  lambda j: ('', _ago(j['progress']['started'], bold=False) if (j.get('progress') or {}).get('started') else '')),
-    'checked':  ('Updated',  '',  lambda j: ('', _ago(j['progress']['checked'] if j.get('progress') else j['updated']))),
+    'updated':  ('Updated',  '',  lambda j: ('', _ago(j['updated'], 'updated'))),
+    'finished': ('Updated',  '',  lambda j: ('', _ago(j['updated'], 'finished'))),
+    'started':  ('Started',  '',  lambda j: ('', _ago(j['progress']['started'], 'started') if (j.get('progress') or {}).get('started') else '')),
+    'checked':  ('Updated',  '',  lambda j: ('', _ago(j['progress']['checked'], 'checked') if j.get('progress') else _ago(j['updated'], 'updated'))),
     'state':    ('Status',   '',  lambda j: _reducing_state(j)),
-    'queued':   ('Queued',   '',  lambda j: ('', _ago(j['updated'], bold=False))),
+    'queued':   ('Queued',   '',  lambda j: ('', _ago(j['updated'], 'queued'))),
     'verdict':  ('Verdict',  '',  lambda j: ('', html.escape(j['verdict']))),
     'review':   ('Review',   '',  lambda j: ('', "<a href='%s'>page</a>" % html.escape(j['review']) if j['review'] else '')),
     'ack':      ('Acknowledged', '', lambda j: _ack_cell(j)),
@@ -650,7 +656,7 @@ def render(status):
            "<title>Pulsar Pipeline</title><style>%s</style><script>%s</script></head><body>" % (_STYLE, _THEME_SCRIPT),
            "<div class='topbar'><h1>LWA Pulsar Pipeline</h1><div class='right'>"
            "<span>Updated %s</span><a href='review/index.html'>Review</a><a href='status.json'>JSON</a>"
-           "<button class='theme-toggle' id='theme-toggle-btn'>&#9790; Dark</button></div></div>" % _ago(status['generated'])]
+           "<button class='theme-toggle' id='theme-toggle-btn'>&#9790; Dark</button></div></div>" % _ago(status['generated'], 'generated')]
     # The page is static, so the browser has to notice when cron stops
     # rewriting it.
     out.append("<div class='stale' id='stale' style='display:none'>This page has not been updated for "
@@ -721,7 +727,7 @@ def render(status):
             body.append("<tr><td>%s</td><td class='n'>%i</td><td class='n' title='%s'>%i</td><td>%s</td><td>%s</td>"
                         "<td class='reason'>%s</td></tr>"
                         % (e(a['psr']), a['mjd'], e(', '.join(a['files'])), len(a['files']),
-                           copied, _ago(a['modified'], bold=not a.get('ready')) if a['modified'] else '', note))
+                           copied, _ago(a['modified'], 'copied' if a.get('ready') else 'changed') if a['modified'] else '', note))
         body.append("</table>")
     else:
         body = ["<p class='muted'>Nothing is being copied in.</p>"]
