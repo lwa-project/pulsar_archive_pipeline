@@ -574,10 +574,11 @@ _COLUMNS = {
     'retries':  ('Retries',  'n', lambda j: ('n', '%i' % j['retries'] if j['retries'] else '')),
     'size':     ('Size',     'n', lambda j: ('n', format_size(j['size']) if j['size'] else '')),
     'updated':  ('Updated',  '',  lambda j: ('', _ago(j['updated']))),
+    'finished': ('Updated',  '',  lambda j: ('', _ago(j['updated'], bold=False))),
     'started':  ('Started',  '',  lambda j: ('', _ago(j['progress']['started'], bold=False) if (j.get('progress') or {}).get('started') else '')),
     'checked':  ('Updated',  '',  lambda j: ('', _ago(j['progress']['checked'] if j.get('progress') else j['updated']))),
     'state':    ('Status',   '',  lambda j: _reducing_state(j)),
-    'queued':   ('Queued',   '',  lambda j: ('', _ago(j['updated']))),
+    'queued':   ('Queued',   '',  lambda j: ('', _ago(j['updated'], bold=False))),
     'verdict':  ('Verdict',  '',  lambda j: ('', html.escape(j['verdict']))),
     'review':   ('Review',   '',  lambda j: ('', "<a href='%s'>page</a>" % html.escape(j['review']) if j['review'] else '')),
     'ack':      ('Acknowledged', '', lambda j: _ack_cell(j)),
@@ -728,7 +729,7 @@ def render(status):
 
     out += _card("Finished in the last %i days" % status['days'], len(finished),
                  _job_table(finished, ('id', 'psr', 'mjd', 'mode', 'status', 'node', 'size',
-                                                      'updated', 'verdict', 'review', 'ack', 'reason')) if finished else ["<p class='muted'>None.</p>"])
+                                                      'finished', 'verdict', 'review', 'ack', 'reason')) if finished else ["<p class='muted'>None.</p>"])
 
     out.append("</body></html>")
     return '\n'.join(out)
