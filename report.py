@@ -408,7 +408,8 @@ td, th { border: 1px solid var(--border-card); padding: 7px 12px; text-align: le
 th { background: var(--bg-primary); color: var(--text-secondary); font-family: var(--font-mono); font-size: 11px;
      font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; }
 td { color: var(--text-primary); font-family: var(--font-mono); font-size: 12px; white-space: nowrap; }
-td.reason { white-space: normal; word-break: break-word; }
+td.reason { max-width: 28em; overflow: hidden; text-overflow: ellipsis; }
+.info { border-bottom: 1px dotted currentColor; cursor: help; }
 td.n, th.n { text-align: right; }
 td.booting { background: var(--status-booting-bg); color: var(--status-booting); border-left: 3px solid var(--status-booting); }
 td.normal  { background: var(--status-normal-bg); color: var(--status-normal); border-left: 3px solid var(--status-normal); }
@@ -496,26 +497,41 @@ def _status_class(status):
     return 'error' if status.startswith('failed-') else STATUS_CLASSES.get(status, '')
 
 
+def _with_tip(text, lines):
+    """
+    Return `text` (HTML) with `lines` as its tooltip, if there are any.
+    """
+
+    if not lines:
+        return text
+    return "<span class='info' title='%s'>%s</span>" % ('&#10;'.join(html.escape(l, quote=True) for l in lines), text)
+
+
 def _reducing_state(job):
     """
     Return the status cell for a job in the Reducing table.  A 'reducing' job
     whose make has finished waits for reduce.py to notice: it then becomes
-    'reduced', or is retried if make failed.
+    'reduced', or is retried if make failed.  The job's reason (e.g. why it
+    is being retried) is in the cell's tooltip.
     """
 
-    progress = job.get('progress')
-    if job['status'] == 'reducing' and progress and not progress.get('running', True):
+    progress = job.get('progress') or {}
+    tip = []
+    if job['status'] == 'reducing' and not progress.get('running', True):
         # reduce.py picks this up at its next run (hourly)
         if progress.get('exit') == 0:
-            return 'booting', 'make done'
-        if progress.get('exit') is not None:
-            return 'warning', 'make failed (%i)' % progress['exit']
-        return 'warning', 'make stopped'
-    if job['status'] == 'reduced':
-        if (progress or {}).get('archiving'):
-            return 'normal', 'archiving'
-        return 'booting', 'reduced'
-    return _status_class(job['status']), html.escape(job['status'])
+            cls, label = 'booting', 'make done'
+        elif progress.get('exit') is not None:
+            cls, label = 'warning', 'make failed (%i)' % progress['exit']
+        else:
+            cls, label = 'warning', 'make stopped'
+    elif job['status'] == 'reduced':
+        cls, label = ('normal', 'archiving') if progress.get('archiving') else ('booting', 'reduced')
+    else:
+        cls, label = _status_class(job['status']), html.escape(job['status'])
+    if job.get('reason'):
+        tip.append(job['reason'])
+    return cls, _with_tip(label, tip)
 
 
 def _ack_cell(job):
@@ -565,7 +581,7 @@ _COLUMNS = {
     'verdict':  ('Verdict',  '',  lambda j: ('', html.escape(j['verdict']))),
     'review':   ('Review',   '',  lambda j: ('', "<a href='%s'>page</a>" % html.escape(j['review']) if j['review'] else '')),
     'ack':      ('Acknowledged', '', lambda j: _ack_cell(j)),
-    'reason':   ('Reason',   '',  lambda j: ('reason', html.escape(j['reason'] or ''))),
+    'reason':   ('Reason',   '',  lambda j: ('reason', _with_tip(html.escape(j['reason'] or ''), [j['reason']] if j['reason'] else []))),
 }
 
 # Columns that are left out of a table when no job in it has a value.
@@ -678,7 +694,7 @@ def render(status):
 
     out += _card("Reducing", len(running),
                  _job_table(running, ('psr', 'mjd', 'mode', 'node', 'state', 'progress',
-                                                    'retries', 'started', 'checked', 'reason')) if running else ["<p class='muted'>Nothing is being reduced.</p>"])
+                                                    'retries', 'started', 'checked')) if running else ["<p class='muted'>Nothing is being reduced.</p>"])
     out += _card("Queued", len(queued),
                  _job_table(queued, ('queue', 'psr', 'mjd', 'mode', 'queued', 'reason')) if queued else ["<p class='muted'>The queue is empty.</p>"])
     if arriving:
