@@ -119,14 +119,14 @@ and what the searches found) and is happy for the raw data to go. It isn't a
 verdict on the data: a non-detection that is understood can be acknowledged.
 
 ```
-python3 review.py ack 12 --note "non-detection, consistent with earlier epochs"
+python3 review.py ack 12 --by <your name> --note "non-detection, consistent with earlier epochs"
 python3 review.py unack 12        # take it back
 ```
 
-Run these as `pulsar` on any node. `ack` records the time, who did it
-(`--by`, by default the login name) and the note in the job database, and
-updates the page, the index and the status page. Only `reduced` or
-`completed` jobs can be acknowledged.
+Run these as `pulsar` on any node. `ack` records the time, who did it and
+the note in the job database, and updates the page, the index and the status
+page. Give your name with `--by`; without it the acknowledgement is recorded
+as done by `pulsar`. Only `reduced` or `completed` jobs can be acknowledged.
 
 If the reduction isn't right, reduce it again with
 `update_status.py queued <id>`. That clears any acknowledgement, and the old
@@ -422,7 +422,7 @@ the progress of the jobs reducing on this node, and notes which reduced jobs
 |--------|---------|
 | `init_database.py` | Create the job database (`database/pipeline.db`) |
 | `update_status.py <status> <id>…` | Change job status by hand: `queued` (reduce again, clearing any acknowledgement), `reduced` (retry archiving), `hold`, `failed-obs`, `completed` |
-| `review.py ack <id>… [--note …]` | Acknowledge that a job's reduction has been checked, so `clean.py` can delete its raw data. `review.py unack` takes it back |
+| `review.py ack <id>… [--by …] [--note …]` | Acknowledge that a job's reduction has been checked, so `clean.py` can delete its raw data. `review.py unack` takes it back |
 
 ### Helpers called from the Makefile
 

@@ -20,7 +20,7 @@ they are not acceptance criteria.
 The raw data of an observation are kept until someone has looked at its
 reduction and acknowledged it, which tells clean.py the raw data can go:
 
-    review.py ack 12 --note "non-detection, consistent with earlier epochs"
+    review.py ack 12 --by <your name> --note "non-detection, consistent with earlier epochs"
     review.py unack 12
 
 If the reduction isn't right, reduce it again with update_status.py queued.
@@ -317,13 +317,18 @@ def _ack_box(summary):
                 "it will be replaced when the new one is archived.</div>" % e(summary['requeued']))
     if ack:
         note = '' if not ack.get('note') else ': %s' % e(ack['note'])
+        who = ''
+        if ack['by'] == 'pulsar':
+            who = (" To record who checked it, run <code>review.py ack %i --by &lt;your name&gt; "
+                   "--note \"...\"</code> again." % job_id)
         return ("<div class='ack done'><b>Acknowledged</b> %s by %s%s<br>"
                 "The raw data can be deleted with <code>clean.py</code>. "
-                "To take this back, run <code>review.py unack %i</code>.</div>"
-                % (e(ack['time']), e(ack['by']), note, job_id))
+                "To take this back, run <code>review.py unack %i</code>.%s</div>"
+                % (e(ack['time']), e(ack['by']), note, job_id, who))
     return ("<div class='ack pending'><b>Awaiting acknowledgement.</b> The raw data are kept until "
             "someone has checked this reduction.<br>If it looks right, run "
-            "<code>review.py ack %i --note \"...\"</code> as pulsar on any node. To reduce it again, run "
+            "<code>review.py ack %i --by &lt;your name&gt; --note \"...\"</code> as pulsar on any node; "
+            "without <code>--by</code> it is recorded as done by pulsar. To reduce it again, run "
             "<code>update_status.py queued %i</code>.</div>" % (job_id, job_id))
 
 
@@ -602,7 +607,7 @@ if __name__ == "__main__":
     p = sub.add_parser('ack', help="acknowledge that a job's reduction has been checked, so its raw data can be deleted")
     p.add_argument('job', type=int, nargs='+', help='job ID(s)')
     p.add_argument('-n', '--note', type=str, help='what was checked, shown on the review page')
-    p.add_argument('-b', '--by', type=str, help='who checked it (default: the login name)')
+    p.add_argument('-b', '--by', type=str, help='who checked it (default: the login name, which is pulsar)')
     p = sub.add_parser('unack', help='take back an acknowledgement')
     p.add_argument('job', type=int, nargs='+', help='job ID(s)')
     args = parser.parse_args()
