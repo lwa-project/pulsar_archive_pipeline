@@ -63,7 +63,9 @@ def check_running(conn, hostname, config, may_retry=True):
     """
     Update the jobs that are reducing on this node, re-running make for any
     that failed and have retries left.  Returns the number of jobs that still
-    occupy the node: running, just restarted, or waiting for a retry.
+    occupy the node: running, just restarted, or waiting for a retry, plus
+    any job on hold here that still has processes running in its directory
+    (one being finished by hand).
     """
 
     running = 0
@@ -104,6 +106,10 @@ def check_running(conn, hostname, config, may_retry=True):
                 set_status(conn, job, 'reducing', reason)
             continue
         retry_job(conn, job, config, failure)
+
+    for job in conn.execute("SELECT * FROM jobs WHERE status='hold' AND node=? AND workdir IS NOT NULL", (hostname,)).fetchall():
+        if processes_in(job_dir(job)):
+            running += 1
     return running
 
 

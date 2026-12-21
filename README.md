@@ -242,7 +242,7 @@ it ran on (see [Working Directory Layout](#working-directory-layout)).
 
 | Status | Meaning | Usual fix |
 |--------|---------|-----------|
-| `hold` | Configuration is missing (pulsar not in `LWAPulsarsList.db`, no `.par` or `.hdr`), or set aside by hand | Add the missing configuration, then `update_status.py queued <id>` |
+| `hold` | Configuration is missing (pulsar not in `LWAPulsarsList.db`, no `.par` or `.hdr`), or set aside by hand. A held job that still has processes running in its directory (being finished by hand) keeps its node busy, so `reduce.py` doesn't start another job there | Add the missing configuration, then `update_status.py queued <id>` |
 | `failed-obs` | The raw data is unusable (beam files empty or very different in size) | Nothing to reduce. pulsar_monitoring should re-observe. Delete the raw data with `clean.py --include-failed-obs` once someone has looked |
 | `failed-r` | `make` failed, and still failed after `MAX_RETRIES` re-runs. The reason names the failed target | Read that step's `*.out` and the `reducepulsar.out.<n>` of each run, fix the problem, remove the job directory, then `update_status.py queued <id>` |
 | `failed-v` | Outputs are missing or the directory is too big | Inspect the directory. Requeue, or fix and `update_status.py reduced <id>` |
