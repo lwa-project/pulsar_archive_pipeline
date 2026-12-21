@@ -328,6 +328,7 @@ th { background: var(--bg-primary); color: var(--text-secondary); font-family: v
      font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; }
 td { color: var(--text-primary); font-family: var(--font-mono); font-size: 12px; white-space: nowrap; }
 td.reason { max-width: 28em; overflow: hidden; text-overflow: ellipsis; }
+td .ago { white-space: normal; }
 .info { border-bottom: 1px dotted currentColor; cursor: help; }
 td.n, th.n { text-align: right; }
 td.booting { background: var(--status-booting-bg); color: var(--status-booting); border-left: 3px solid var(--status-booting); }
