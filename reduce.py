@@ -12,6 +12,7 @@ import re
 import sys
 import time
 import shutil
+import sqlite3
 import subprocess
 import argparse
 from socket import gethostname
@@ -155,6 +156,20 @@ def retry_job(conn, job, config, failure):
     launch_make(jobdir, makefile, config)
 
 
+def pulsar_dm(psr):
+    """
+    Return a pulsar's DM from the pulsar settings database, or None if the
+    pulsar isn't in it.
+    """
+
+    conn = sqlite3.connect(PULSARS_DATABASE)
+    try:
+        row = conn.execute("SELECT dm FROM LWAPulsars WHERE name=?", (psr,)).fetchone()
+    finally:
+        conn.close()
+    return None if row is None else float(row[0])
+
+
 def space_needed(job):
     size1 = os.path.getsize(job['file1'])
     if job['mode'] == 'combined':
@@ -230,8 +245,12 @@ def main(args):
     os.makedirs(config['workdir'], exist_ok=True)
     free = shutil.disk_usage(config['workdir']).free
     for job in conn.execute("SELECT * FROM jobs WHERE status='queued' ORDER BY mjd, id").fetchall():
-        if job['psr'] in LARGE_PULSARS and hostname not in LARGE_NODES:
-            continue
+        if job['mode'] == 'combined' and hostname not in LARGE_NODES:
+            dm = pulsar_dm(job['psr'])
+            if dm is not None and dm > LARGE_DM:
+                if args.verbose:
+                    print("Job %i: DM %.1f needs one of %s, skipping" % (job['id'], dm, ', '.join(LARGE_NODES)))
+                continue
         try:
             needed = space_needed(job)
         except OSError as e:

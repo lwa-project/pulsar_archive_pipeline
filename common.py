@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 __version__ = "0.3"
 __all__ = ['DATA_PATH', 'DATABASE_PATH', 'DATABASE', 'PULSARS_DATABASE', 'SKIP_FILE',
            'TZPAR_PATH', 'SCRIPT_PATH', 'RDQ_PATH', 'PAUSED_PIDS_PATH', 'CORRELATOR_FLAG_PATHS',
-           'ARCHIVE_HOST', 'ARCHIVE_PATH', 'WEB_PATH', 'REVIEW_PATH', 'NODES', 'LARGE_PULSARS', 'LARGE_NODES',
+           'ARCHIVE_HOST', 'ARCHIVE_PATH', 'WEB_PATH', 'REVIEW_PATH', 'NODES', 'LARGE_DM', 'LARGE_NODES',
            'MAX_SIZE_DIFF', 'MAX_JOB_SIZE', 'MIN_FILE_AGE', 'MAX_RETRIES', 'RAW_RETENTION',
            'FAILED_STATUSES', 'ATTENTION_STATUSES', 'REDUCING_STATUSES', 'FINISHED_STATUSES',
            'VERDICTS', 'JOB_LOCK',
@@ -75,9 +75,13 @@ REDUCTION_ENV = {'PRESTO': '/usr/local/presto',
 REDUCTION_PATH = ['/usr/local/bin', '/usr/local/presto/bin', '/usr/local/cuda/bin']
 REDUCTION_LD_LIBRARY_PATH = ['/usr/local/presto/lib']
 
-# Pulsars whose reductions need one of the larger nodes
-LARGE_PULSARS = ['J0034-0534', 'J0459-0210']
-LARGE_NODES = ['lwaucf1', 'lwaucf2', 'lwaucf3']
+# Combined-mode observations of pulsars with a DM above LARGE_DM are only
+# reduced on LARGE_NODES.  The combined-band prepdata holds the whole
+# dispersion sweep across 25-89 MHz in memory, about 3 GB per unit of DM
+# whatever the channel count, so above DM ~58 it no longer fits in the 187 GB
+# of lwaucf1 and lwaucf2.
+LARGE_DM = 58
+LARGE_NODES = ['lwaucf3']
 
 # Two beam files that differ in size by more than this fraction are flagged
 # as a failed observation
