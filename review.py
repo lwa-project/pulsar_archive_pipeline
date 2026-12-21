@@ -527,6 +527,7 @@ def build_index(root=None):
     e = html.escape
     out = ["<!DOCTYPE html><html><head><meta charset='utf-8'>",
            "<title>Pulsar pipeline review</title><style>%s</style></head><body>" % _STYLE,
+           "<p><a href='../index.html'>&larr; pipeline status</a></p>",
            "<h1>Observations waiting for review</h1>",
            "<p>%i observation(s), %i awaiting acknowledgement, %i flagged. Updated %s. "
            "Flags only sort this list; they are not acceptance criteria. "
