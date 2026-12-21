@@ -43,7 +43,7 @@ def dspsr_recipe(args, hdr, out):
     older fixed-size chain is used.
     """
     probe = "python3 %s/dspsr_minram.py --plan -- %s %s" % (SCRIPT_PATH, args, hdr)
-    cmd = "dspsr %s -minram=%%s %%s %s > %s" % (args, hdr, out)
+    cmd = "$(TIMEIT) dspsr %s -minram=%%s %%s %s > %s" % (args, hdr, out)
     lines = [
         "set -- `%s` ; \\" % probe,
         "if [ \"$$1\" = gpu ] ; then \\",
@@ -131,6 +131,7 @@ ars = "ar:"
 fits = "fits:"
 subs = "subs:"
 dats = "dats:"
+tuningdats = ""
 pfds = "pfds:"
 masks = "masks:"
 weights = "weights:"
@@ -270,6 +271,10 @@ for drxfile,beam,drxfreq in zip(drxfiles,drxbeams,drxfreqs):
     dats = dats + " drx_%d_%s_b%dt2%s_DM%s_topo_unmasked.dat" % (mjd,psrname,beam,scannum,dm)
     dats = dats + " drx_%d_%s_b%dt2%s_DM0.00_topo_masked.dat" % (mjd,psrname,beam,scannum)
     dats = dats + " drx_%d_%s_b%dt2%s_DM0.00_topo_unmasked.dat" % (mjd,psrname,beam,scannum)
+    tuningdats = tuningdats + " drx_%d_%s_b%dt1%s_DM%s_topo_masked.dat" % (mjd,psrname,beam,scannum,dm)
+    tuningdats = tuningdats + " drx_%d_%s_b%dt1%s_DM%s_topo_unmasked.dat" % (mjd,psrname,beam,scannum,dm)
+    tuningdats = tuningdats + " drx_%d_%s_b%dt2%s_DM%s_topo_masked.dat" % (mjd,psrname,beam,scannum,dm)
+    tuningdats = tuningdats + " drx_%d_%s_b%dt2%s_DM%s_topo_unmasked.dat" % (mjd,psrname,beam,scannum,dm)
     pfds = pfds + " drx_%d_%s_b%dt1%s_timing_masked_PSR_%s.pfd" % (mjd,psrname,beam,scannum,parpsrname)
     pfds = pfds + " drx_%d_%s_b%dt1%s_timing_unmasked_PSR_%s.pfd" % (mjd,psrname,beam,scannum,parpsrname)
     pfds = pfds + " drx_%d_%s_b%dt1%s_search_masked_PSR_%s.pfd" % (mjd,psrname,beam,scannum,parpsrname)
@@ -372,6 +377,22 @@ else:
         fitsstamp = fitsstamp + "%%%s_0001.fits: %%_0001.fits\n" % (scannum)
         fitsstamp = fitsstamp + "\tmv $< $@" 
 
+# The combined-band prepdata needs about COMBINED_PREPDATA_GB_PER_DM GB of
+# memory per unit of DM.  If that's a big part of this node's memory, hold it
+# until dspsr and the single-tuning prepdata runs are done (an order-only
+# prerequisite) so they don't run at the same time and run the node out.
+waitrule = ""
+if combine == "1":
+    memtotal = 0.0
+    with open('/proc/meminfo', 'r') as fh:
+        for line in fh:
+            if line.startswith('MemTotal:'):
+                memtotal = float(line.split()[1]) / 1024**2   # kB -> GB
+    needed = COMBINED_PREPDATA_GB_PER_DM * float(dm)
+    if needed > COMBINED_PREPDATA_MEM_FRACTION * memtotal:
+        waitrule = waitrule + "# The combined DM%s prepdata needs ~%.0f GB of the %.0f GB here; run it after the rest\n" % (dm,needed,memtotal)
+        waitrule = waitrule + "drx_%d_%s_DM%s_topo_masked.dat drx_%d_%s_DM%s_topo_unmasked.dat: |%s%s\n" % (mjd,psrname,dm,mjd,psrname,dm,ars[3:],tuningdats)
+
 rfirules = rfirules + "%.ignorechan: %_0001.fits\n"
 rfirules = rfirules + "\tpython3 %s/create_ignore_chan.py $< > $*.ignorechan\n\n" % SCRIPT_PATH
 
@@ -427,16 +448,16 @@ subrules = subrules + "\tpsrfits_subband -weights $*_rfifind.weights -o $*_subs 
 subrules = subrules + "\tpsrfits_subband -o $*_subs -nsub %d -dm %s -dstime %s $* > $*_subs.out; fi ; fi ; fi\n\n" % (nprepsub*2,dm,dstime)
 
 datrules = datrules + "%%_DM%s_topo_masked.dat: %%_0001.fits %%_rfifind.mask %%_DM%s_topo_unmasked.dat %%.ignorechan\n" % (dm,dm)
-datrules = datrules + "\t-prepdata -ncpus 2 -dm %s -mask $*_rfifind.mask -ignorechan $*.ignorechan -nobary -o $*_DM%s_topo_masked $<\n" % (dm,dm)
+datrules = datrules + "\t-$(TIMEIT) prepdata -ncpus 2 -dm %s -mask $*_rfifind.mask -ignorechan $*.ignorechan -nobary -o $*_DM%s_topo_masked $<\n" % (dm,dm)
 datrules = datrules + "\tpython3 %s/check_prepdata_result.py $*_DM%s_topo_masked\n\n" % (SCRIPT_PATH,dm)
 datrules = datrules + "%%_DM%s_topo_unmasked.dat: %%_0001.fits %%.ignorechan\n" % dm
-datrules = datrules + "\t-prepdata -ncpus 2 -dm %s -ignorechan $*.ignorechan -nobary -o $*_DM%s_topo_unmasked $<\n" % (dm,dm)
+datrules = datrules + "\t-$(TIMEIT) prepdata -ncpus 2 -dm %s -ignorechan $*.ignorechan -nobary -o $*_DM%s_topo_unmasked $<\n" % (dm,dm)
 datrules = datrules + "\tpython3 %s/check_prepdata_result.py $*_DM%s_topo_unmasked\n\n" % (SCRIPT_PATH,dm)
 datrules = datrules + "%_DM0.00_topo_masked.dat: %_0001.fits %_rfifind.mask\n"
-datrules = datrules + "\t-prepdata -ncpus 2 -dm 0.00 -mask $*_rfifind.mask -nobary -o $*_DM0.00_topo_masked $<\n"
+datrules = datrules + "\t-$(TIMEIT) prepdata -ncpus 2 -dm 0.00 -mask $*_rfifind.mask -nobary -o $*_DM0.00_topo_masked $<\n"
 datrules = datrules + "\tpython3 %s/check_prepdata_result.py $*_DM0.00_topo_masked\n\n" % SCRIPT_PATH
 datrules = datrules + "%_DM0.00_topo_unmasked.dat: %_0001.fits %.ignorechan\n"
-datrules = datrules + "\t-prepdata -ncpus 2 -dm 0.00 -ignorechan $*.ignorechan -nobary -o $*_DM0.00_topo_unmasked $<\n"
+datrules = datrules + "\t-$(TIMEIT) prepdata -ncpus 2 -dm 0.00 -ignorechan $*.ignorechan -nobary -o $*_DM0.00_topo_unmasked $<\n"
 datrules = datrules + "\tpython3 %s/check_prepdata_result.py $*_DM0.00_topo_unmasked\n\n" % SCRIPT_PATH
 if searchsinglepulse == "1":
     startdm=float(dm)-0.50
@@ -468,8 +489,8 @@ if searchsinglepulse == "1":
         sprules = sprules + "\trm -rf $@ $@.tmp\n"
         sprules = sprules + "\tmkdir $@.tmp\n"
         sprules = sprules + "\tpython3 %s/get_mask_percentage.py $*_rfifind.mask ; if [ $$? -ne 0 ] ; then \\\n" % SCRIPT_PATH
-        sprules = sprules + "\tprepsubband -lodm %0.3f -numdms 100 -dmstep 0.001 -dmprec 3 -ignorechan $*.ignorechan -nsub 256 -o $@.tmp/$* $*_0001.fits ; else \\\n" % (trialdm)
-        sprules = sprules + "\tprepsubband -lodm %0.3f -numdms 100 -dmstep 0.001 -dmprec 3 -ignorechan $*.ignorechan -nsub 256 -o $@.tmp/$* $*_0001.fits -mask $*_rfifind.mask ; fi\n" % (trialdm)
+        sprules = sprules + "\t$(TIMEIT) prepsubband -lodm %0.3f -numdms 100 -dmstep 0.001 -dmprec 3 -ignorechan $*.ignorechan -nsub 256 -o $@.tmp/$* $*_0001.fits ; else \\\n" % (trialdm)
+        sprules = sprules + "\t$(TIMEIT) prepsubband -lodm %0.3f -numdms 100 -dmstep 0.001 -dmprec 3 -ignorechan $*.ignorechan -nsub 256 -o $@.tmp/$* $*_0001.fits -mask $*_rfifind.mask ; fi\n" % (trialdm)
         sprules = sprules + "\tpython3 %s/single_pulse_search.py -m 1 -b -p -g $@.tmp/*.dat\n" % (SCRIPT_PATH)
         sprules = sprules + "\trm $@.tmp/*.dat\n"
         sprules = sprules + "\tmv $@.tmp $@\n\n"
@@ -500,7 +521,7 @@ if searchscatteredpulse == "1":
         sprules = sprules + "%%_DM%0.2f_scattersearch: %%_0001.fits %%_rfifind.mask    %%.ignorechan\n" % (trialdm)
         sprules = sprules + "\trm -rf $@ $@.tmp\n"
         sprules = sprules + "\tmkdir $@.tmp\n"
-        sprules = sprules + "\tprepsubband -lodm %0.2f -numdms 100 -dmstep 0.01 -nsub 512 -ignorechan $*.ignorechan -o $@.tmp/$* $*_0001.fits -mask $*_rfifind.mask\n" % (trialdm)
+        sprules = sprules + "\t$(TIMEIT) prepsubband -lodm %0.2f -numdms 100 -dmstep 0.01 -nsub 512 -ignorechan $*.ignorechan -o $@.tmp/$* $*_0001.fits -mask $*_rfifind.mask\n" % (trialdm)
         sprules = sprules + "\tfor file in `ls $@.tmp/*.dat` ; \\\n"
         sprules = sprules + "\t\tdo python3 %s/crab_search.py $$file ; done\n" % SCRIPT_PATH
         sprules = sprules + "\trm $@.tmp/*.dat\n"
@@ -524,6 +545,8 @@ print(".DEFAULT_GOAL := all\n")
 # taken as up to date when make is run again
 print(".DELETE_ON_ERROR:\n")
 print("export LSL_TELEMETRY_TAG = pulsar_pipeline\n")
+# Record the peak memory and run time of each dspsr, prepdata and prepsubband run
+print("TIMEIT = /usr/bin/time -a -o peak_memory.log -f \"%M kB %e s %C\"\n")
 print(intermediates)
 if searchsinglepulse == "1" or searchscatteredpulse == "1":
     if psrname == "J1005+3015":
@@ -551,5 +574,6 @@ print(rfirules)
 print(pfdrules)
 print(subrules)
 print(datrules)
+print(waitrule)
 if searchsinglepulse == "1" or searchscatteredpulse == "1":
     print(sprules)

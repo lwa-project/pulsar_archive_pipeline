@@ -15,6 +15,7 @@ __version__ = "0.3"
 __all__ = ['DATA_PATH', 'DATABASE_PATH', 'DATABASE', 'PULSARS_DATABASE', 'SKIP_FILE',
            'TZPAR_PATH', 'SCRIPT_PATH', 'RDQ_PATH', 'PAUSED_PIDS_PATH', 'CORRELATOR_FLAG_PATHS',
            'ARCHIVE_HOST', 'ARCHIVE_PATH', 'WEB_PATH', 'REVIEW_PATH', 'NODES', 'LARGE_DM', 'LARGE_NODES',
+           'COMBINED_PREPDATA_GB_PER_DM', 'COMBINED_PREPDATA_MEM_FRACTION',
            'MAX_SIZE_DIFF', 'MAX_JOB_SIZE', 'MIN_FILE_AGE', 'MAX_RETRIES', 'RAW_RETENTION',
            'FAILED_STATUSES', 'ATTENTION_STATUSES', 'REDUCING_STATUSES', 'FINISHED_STATUSES',
            'VERDICTS', 'JOB_LOCK',
@@ -82,6 +83,14 @@ REDUCTION_LD_LIBRARY_PATH = ['/usr/local/presto/lib']
 # of lwaucf1 and lwaucf2.
 LARGE_DM = 58
 LARGE_NODES = ['lwaucf3']
+
+# The combined-band prepdata needs about COMBINED_PREPDATA_GB_PER_DM GB of
+# memory per unit of DM.  When that is more than COMBINED_PREPDATA_MEM_FRACTION
+# of a node's memory, the Makefile holds it until the dspsr runs and the
+# single-tuning prepdata runs are done, so they don't overlap.  Lower DMs are
+# not held back.
+COMBINED_PREPDATA_GB_PER_DM = 3.04
+COMBINED_PREPDATA_MEM_FRACTION = 0.5
 
 # Two beam files that differ in size by more than this fraction are flagged
 # as a failed observation

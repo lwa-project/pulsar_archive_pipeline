@@ -360,6 +360,16 @@ the archive goes straight to the CPU. If the probe fails, the older fixed chain
 is used: GPU 2 → 1 → 0 → CPU with `-minram=6144`, then CPU with
 `-minram=13312`.
 
+The combined-band `prepdata` holds the whole dispersion sweep across the band
+in memory, about 3 GB per unit of DM. When that estimate is more than half of
+the node's memory, the Makefile gives the two combined DM `.dat` targets
+order-only prerequisites on every `dspsr` archive and the single-tuning DM
+`prepdata` runs, so it starts only once those are done and doesn't overlap
+them. On lwaucf1 and lwaucf2 that applies above DM ~31, and on lwaucf3 above
+DM ~62. Lower-DM pulsars get the same Makefile as before. Every `dspsr`,
+`prepdata` and `prepsubband` run is wrapped in `/usr/bin/time`, which appends
+its peak memory, run time and command to `peak_memory.log`.
+
 The PSRFITS writer runs with `OMP_NUM_THREADS=8`. With the December 2026
 pulsar extension it keeps up with its reader at 8 threads, so the limit costs
 almost no time. It halves the writer's CPU use and keeps the load under make's
@@ -457,6 +467,7 @@ the progress of the jobs reducing on this node, and notes which reduced jobs
         ├── *_{timing,search}_{masked,unmasked}.out   # prepfold
         ├── *_subs.out              # psrfits_subband
         ├── dspsr_<freq>MHz.out
+        ├── peak_memory.log         # peak memory and run time of each dspsr, prepdata and prepsubband run
         ├── archive.log / .err      # rsync output
         └── …products listed above…
 ```
@@ -537,6 +548,7 @@ Everything is set in `common.py`:
 | `NODES` | Processing nodes, their working directories, and `make -j`/`-l` settings |
 | `REDUCTION_ENV`, `REDUCTION_PATH`, `REDUCTION_LD_LIBRARY_PATH` | Environment added for `make`, so it finds PRESTO, DSPSR and the rest when run from cron |
 | `LARGE_DM`, `LARGE_NODES` | Combined-mode observations of pulsars above this DM are only reduced on these nodes, because the combined-band `prepdata` needs about 3 GB of memory per unit of DM |
+| `COMBINED_PREPDATA_GB_PER_DM`, `COMBINED_PREPDATA_MEM_FRACTION` | The combined-band `prepdata` memory estimate (3.04 GB per unit of DM), and the fraction of a node's memory above which it waits for `dspsr` and the single-tuning `prepdata` runs (0.5) |
 | `MAX_SIZE_DIFF`, `MAX_JOB_SIZE`, `MIN_FILE_AGE` | Thresholds described above |
 | `RAW_RETENTION` | How long `clean.py --auto` keeps raw data after an observation is archived (one day) |
 | `MAX_RETRIES` | How many times `reduce.py` re-runs a failed `make` before marking the job `failed-r` (3) |
