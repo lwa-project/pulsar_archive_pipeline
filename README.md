@@ -94,6 +94,10 @@ everything waiting for review, with flagged observations first. Each page shows:
 - ephemeris drift: the search fold's best period minus the timing fold's,
   in units of its uncertainty, and the search DM minus the catalog DM,
 - the source, position, and raw data file named in each DSPSR `.hdr` file.
+- archive history from the archive's Datasette index (`ARCHIVE_INDEX`): the full-band
+  timing fold's significance and the search DM over all earlier epochs, with this epoch
+  marked, and a collapsed per-band table. If the index can't be reached, the page says so
+  and is written without it.
 
 Flags (no detection below 3σ, more than 40% flagged, wrong source or raw
 file, position more than 60" from the catalog) only sort and highlight. They
@@ -544,6 +548,7 @@ Everything is set in `common.py`:
 | `RDQ_PATH` | Pending `rmrd` deletions |
 | `PAUSED_PIDS_PATH`, `CORRELATOR_FLAG_PATHS` | Files used by `regulatejob.py` for cluster sharing |
 | `ARCHIVE_HOST`, `ARCHIVE_PATH` | Where products are archived |
+| `ARCHIVE_INDEX` | The archive's Datasette index (read only), used for the archive history on the review pages |
 | `WEB_PATH`, `REVIEW_PATH` | Where the status page and the review pages are written (served as `~pulsar/`) |
 | `NODES` | Processing nodes, their working directories, and `make -j`/`-l` settings |
 | `REDUCTION_ENV`, `REDUCTION_PATH`, `REDUCTION_LD_LIBRARY_PATH` | Environment added for `make`, so it finds PRESTO, DSPSR and the rest when run from cron |

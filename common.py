@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 __version__ = "0.3"
 __all__ = ['DATA_PATH', 'DATABASE_PATH', 'DATABASE', 'PULSARS_DATABASE', 'SKIP_FILE',
            'TZPAR_PATH', 'SCRIPT_PATH', 'RDQ_PATH', 'PAUSED_PIDS_PATH', 'CORRELATOR_FLAG_PATHS',
-           'ARCHIVE_HOST', 'ARCHIVE_PATH', 'WEB_PATH', 'REVIEW_PATH', 'NODES', 'LARGE_DM', 'LARGE_NODES',
+           'ARCHIVE_HOST', 'ARCHIVE_PATH', 'ARCHIVE_INDEX', 'WEB_PATH', 'REVIEW_PATH', 'NODES', 'LARGE_DM', 'LARGE_NODES',
            'COMBINED_PREPDATA_GB_PER_DM', 'COMBINED_PREPDATA_MEM_FRACTION',
            'MAX_SIZE_DIFF', 'MAX_JOB_SIZE', 'MIN_FILE_AGE', 'MAX_RETRIES', 'RAW_RETENTION',
            'FAILED_STATUSES', 'ATTENTION_STATUSES', 'REDUCING_STATUSES', 'FINISHED_STATUSES',
@@ -52,6 +52,8 @@ CORRELATOR_FLAG_PATHS = ["/home/eLWA/%s", "/home/jdowell/%s"]
 # Where reduced data products are archived
 ARCHIVE_HOST = "lda10g.alliance.unm.edu"
 ARCHIVE_PATH = "/FileStore/PulsarArchive"
+# Datasette index of the archive, one row per prepfold fold (read only)
+ARCHIVE_INDEX = "https://%s/explore/pulsar/pulsar_db" % ARCHIVE_HOST
 
 # Where the status page (report.py --web) and the review pages are written.
 # This is served by the web server on the head node as ~pulsar/.

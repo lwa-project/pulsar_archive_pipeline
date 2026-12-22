@@ -44,6 +44,8 @@ import shutil
 import getpass
 import sqlite3
 import argparse
+import urllib.parse
+import urllib.request
 import numpy as np
 from datetime import datetime, timezone
 
@@ -55,6 +57,12 @@ from common import *
 NO_DETECTION_SIGMA = 3.0
 HIGH_MASK_FRACTION = 0.4
 MAX_POSITION_OFFSET = 60.0      # arcsec between the .hdr and catalog positions
+
+# The archive history panel: bands as the archive index labels them, and how
+# long to wait for the index before leaving the panel out
+HISTORY_BANDS = [('35.1', '35.1 MHz'), ('49.8', '49.8 MHz'), ('64.5', '64.5 MHz'),
+                 ('79.2', '79.2 MHz'), ('combined', '25-89 MHz')]
+HISTORY_TIMEOUT = 20
 
 
 def parse_bestprof(filename):
@@ -298,6 +306,20 @@ tr.flagged td { background: #fff3e0; }
 .ack code { background: rgba(0,0,0,0.06); padding: 0 0.3em; }
 td.pending { color: #1565c0; }
 td.done { color: #2e7d32; }
+.muted { color: #777; }
+details { margin-bottom: 1.5em; }
+summary { cursor: pointer; margin-bottom: 0.5em; }
+.hgrid { display: flex; flex-wrap: wrap; gap: 0.5em; margin-bottom: 1em; }
+svg.hist { background: #fff; }
+svg.hist .pt { font-size: 12px; font-weight: bold; fill: #222; }
+svg.hist .tk { font-size: 10px; fill: #666; }
+svg.hist .ax { stroke: #999; stroke-width: 1; }
+svg.hist .gr { stroke: #eee; stroke-width: 1; }
+svg.hist .th { stroke: #999; stroke-width: 1; stroke-dasharray: 4 3; }
+svg.hist .band { fill: #ececec; }
+svg.hist .med { stroke: #888; stroke-width: 1.5; }
+svg.hist .pt0 { fill: #8a8a8a; fill-opacity: 0.45; }
+svg.hist .pt1 { fill: #257de0; stroke: #fff; stroke-width: 2; }
 """
 
 
@@ -330,6 +352,190 @@ def _ack_box(summary):
             "<code>review.py ack %i --by &lt;your name&gt; --note \"...\"</code> as pulsar on any node; "
             "without <code>--by</code> it is recorded as done by pulsar. To reduce it again, run "
             "<code>update_status.py queued %i</code>.</div>" % (job_id, job_id))
+
+
+def _index_query(sql, **params):
+    """
+    Run a read-only SQL query against the archive index and return its rows
+    as dictionaries.  Raises an exception if the index can't be reached or
+    the result was truncated.
+    """
+
+    query = dict(sql=sql, _shape='objects', **params)
+    url = "%s.json?%s" % (ARCHIVE_INDEX, urllib.parse.urlencode(query))
+    with urllib.request.urlopen(url, timeout=HISTORY_TIMEOUT) as fh:
+        result = json.load(fh)
+    if result.get('truncated'):
+        raise RuntimeError("archive index result truncated")
+    return result['rows']
+
+
+def archive_history(psr):
+    """
+    Return the archive history of a pulsar from the archive index:
+    {'snr': {band: [(mjd, sigma), ...]}, 'dm': [(mjd, dm), ...]}, using the
+    best masked timing fold of each epoch and band for the significance, and
+    the masked search fold's best DM (full band where there is one).
+    """
+
+    band = "CASE WHEN bandwidth > 50 THEN 'combined' ELSE printf('%.1f', frequency) END"
+    rows = _index_query("SELECT CAST(epoch AS INTEGER) AS mjd, %s AS band, MAX(snr) AS snr "
+                        "FROM pulsar_archive WHERE name = :psr AND fold_type = 1 AND is_masked = 1 AND snr >= 0 "
+                        "GROUP BY mjd, band ORDER BY mjd" % band, psr=psr)
+    snr = {}
+    for row in rows:
+        snr.setdefault(row['band'], []).append((row['mjd'], row['snr']))
+    rows = _index_query("SELECT CAST(epoch AS INTEGER) AS mjd, %s AS band, dm, MAX(snr) AS snr "
+                        "FROM pulsar_archive WHERE name = :psr AND fold_type = 0 AND is_masked = 1 AND snr > 0 "
+                        "GROUP BY mjd, band ORDER BY mjd" % band, psr=psr)
+    dm = {}
+    for row in rows:
+        if row['band'] in ('combined', '64.5') and (row['mjd'] not in dm or row['band'] == 'combined'):
+            dm[row['mjd']] = row['dm']
+    return {'snr': snr, 'dm': sorted(dm.items())}
+
+
+def _fold_bands(summary):
+    """
+    Return {band: timing S/N} for this observation's folds.  The lower
+    numbered beam carries the 35.1/49.8 MHz tunings and the other one
+    64.5/79.2 MHz, as in the archive index.
+    """
+
+    beams = sorted({int(m.group(1)) for f in summary['folds'] for m in [re.match(r'b(\d)t\d$', f['name'])] if m})
+    out = {}
+    for f in summary['folds']:
+        if f['snr_timing'] is None:
+            continue
+        if f['name'] == 'combined':
+            out['combined'] = f['snr_timing']
+            continue
+        m = re.match(r'b(\d)(t\d)$', f['name'])
+        if m and len(beams) == 2:
+            low = beams.index(int(m.group(1))) == 0
+            out[{(True, 't1'): '35.1', (True, 't2'): '49.8', (False, 't1'): '64.5', (False, 't2'): '79.2'}[(low, m.group(2))]] = f['snr_timing']
+    return out
+
+
+def _mjd_to_date(mjd):
+    return datetime.fromtimestamp((mjd - 40587) * 86400, tz=timezone.utc)
+
+
+def _svg_panel(title, points, current, ymax, xmin, xmax, threshold=None, fmt='%.1f', zero=False, w=230, h=150):
+    """
+    Return one small SVG scatter panel: earlier epochs as dots, this epoch as
+    a larger ringed marker, and an optional dashed threshold line.
+    """
+
+    e = html.escape
+    l, r, t, b = 40, 8, 20, 22
+    pw, ph = w - l - r, h - t - b
+    ymin = -ymax if zero else 0.0
+    ymax = max(ymax, ymin + 1e-6)
+    sx = lambda x: l + (x - xmin) / max(xmax - xmin, 1) * pw
+    sy = lambda y: t + ph - (y - ymin) / (ymax - ymin) * ph
+    out = ["<svg class='hist' width='%i' height='%i' viewBox='0 0 %i %i' role='img' aria-label='%s'>" % (w, h, w, h, e(title)),
+           "<text x='%i' y='13' class='pt'>%s</text>" % (l, e(title)),
+           "<line x1='%i' y1='%.1f' x2='%i' y2='%.1f' class='ax'/>" % (l, t + ph, w - r, t + ph)]
+    for frac in (0.0, 0.5, 1.0):
+        y = ymin + frac * (ymax - ymin)
+        out.append("<text x='%i' y='%.1f' class='tk' text-anchor='end'>%s</text>" % (l - 4, sy(y) + 3, fmt % y))
+        if frac > 0:
+            out.append("<line x1='%i' y1='%.1f' x2='%i' y2='%.1f' class='gr'/>" % (l, sy(y), w - r, sy(y)))
+    for x, anchor in ((xmin, 'start'), (xmax, 'end')):
+        out.append("<text x='%.1f' y='%i' class='tk' text-anchor='%s'>%i</text>" % (sx(x), h - 6, anchor, _mjd_to_date(x).year))
+    vals = sorted(p[1] for p in points)
+    if len(vals) >= 5 and not zero:
+        lo, mid, hi = vals[len(vals) // 10], vals[len(vals) // 2], vals[(9 * len(vals)) // 10]
+        out.append("<rect x='%i' y='%.1f' width='%i' height='%.1f' class='band'><title>10th-90th percentile of earlier epochs: %s-%s</title></rect>"
+                   % (l, sy(min(hi, ymax)), pw, max(sy(lo) - sy(min(hi, ymax)), 1), fmt % lo, fmt % hi))
+        out.append("<line x1='%i' y1='%.1f' x2='%i' y2='%.1f' class='med'><title>median of earlier epochs: %s</title></line>"
+                   % (l, sy(min(mid, ymax)), w - r, sy(min(mid, ymax)), fmt % mid))
+    if threshold is not None and ymin <= threshold <= ymax:
+        out.append("<line x1='%i' y1='%.1f' x2='%i' y2='%.1f' class='th'/>" % (l, sy(threshold), w - r, sy(threshold)))
+    clip = lambda y: max(min(y, ymax), ymin)
+    for x, y in points:
+        out.append("<circle cx='%.1f' cy='%.1f' r='3' class='pt0'><title>MJD %i (%s): %s</title></circle>"
+                   % (sx(x), sy(clip(y)), x, _mjd_to_date(x).strftime('%Y-%m-%d'), fmt % y))
+    if current is not None:
+        out.append("<circle cx='%.1f' cy='%.1f' r='5.5' class='pt1'><title>This epoch: %s</title></circle>"
+                   % (sx(xmax), sy(clip(current)), fmt % current))
+    elif not points:
+        out.append("<text x='%.1f' y='%.1f' class='tk' text-anchor='middle'>no data</text>" % (l + pw / 2, t + ph / 2))
+    out.append("</svg>")
+    return ''.join(out)
+
+
+def history_html(summary):
+    """
+    Return the archive history section of a review page: the full-band
+    timing fold's history and the search DM over time, with the per-band
+    numbers in a collapsed table.  Returns a short note if the archive index can't be
+    reached.
+    """
+
+    psr, mjd = summary['psr'], summary['mjd']
+    try:
+        hist = archive_history(psr)
+    except Exception as err:
+        return "<h2>Archive history</h2><p class='muted'>The archive index could not be reached (%s).</p>" % html.escape(str(err))
+
+    e = html.escape
+    current = _fold_bands(summary)
+    labels = dict(HISTORY_BANDS)
+    earlier = {b: [p for p in hist['snr'].get(b, []) if p[0] < mjd] for b, _ in HISTORY_BANDS}
+    stats = {}
+    for b, _ in HISTORY_BANDS:
+        vals = sorted(p[1] for p in earlier[b])
+        cur = current.get(b)
+        stats[b] = dict(n=len(vals), cur=cur,
+                        med=vals[len(vals) // 2] if vals else None,
+                        pct=None if (cur is None or len(vals) < 5) else 100.0 * sum(1 for v in vals if v <= cur) / len(vals),
+                        last=max([p[0] for p in earlier[b] if p[1] >= 8], default=None))
+
+    main = 'combined' if stats['combined']['n'] >= 5 else '64.5'
+
+    out = ["<h2>Archive history</h2>", "<div class='hgrid'>"]
+
+    pts = earlier[main]
+    xs = [p[0] for p in pts] + [p[0] for p in hist['dm'] if p[0] < mjd] + [mjd]
+    xmin, xmax = min(xs), max(xs)
+    vals = sorted(p[1] for p in pts)
+    bulk = vals[(95 * len(vals)) // 100] * 1.2 if vals else 0.0
+    cur = current.get(main)
+    ymax = math.ceil(max([bulk, NO_DETECTION_SIGMA * 2] + ([cur] if cur is not None else [])))
+    out.append(_svg_panel("%s timing fold significance" % labels[main], pts, cur, ymax, xmin, xmax,
+                          threshold=NO_DETECTION_SIGMA, w=380, h=190))
+
+    dms = [p for p in hist['dm'] if p[0] < mjd]
+    cat_dm = summary['catalog']['dm'] if summary.get('catalog') else None
+    this_dm = None
+    for f in summary['folds']:
+        if f['name'] == 'combined' and f.get('dm_search') is not None:
+            this_dm = f['dm_search']
+    if cat_dm is not None and (dms or this_dm is not None):
+        dpts = [(x, y - cat_dm) for x, y in dms]
+        dcur = None if this_dm is None else this_dm - cat_dm
+        dev = sorted(abs(y) for _, y in dpts)
+        span = max([dev[(90 * len(dev)) // 100] * 1.5 if dev else 0.0] + ([abs(dcur)] if dcur is not None else []) + [0.01])
+        out.append(_svg_panel("Search DM minus catalog DM (%.3f)" % cat_dm, dpts, dcur, span, xmin, xmax,
+                              threshold=0.0, fmt='%+.3f', zero=True, w=380, h=190))
+    out.append("</div>")
+    out.append("<p class='muted'>Gray: earlier epochs in the archive (shaded: their 10th&ndash;90th percentile; line: median). "
+               "Blue: this epoch. Dashed: %.0f&sigma; no-detection level, or zero DM offset.</p>" % NO_DETECTION_SIGMA)
+
+    out.append("<details><summary>All bands</summary>")
+    out.append("<table><tr><th class='l'>Band</th><th>This epoch</th><th>Earlier median</th><th>Percentile</th>"
+               "<th>Earlier epochs</th><th class='l'>Last at &ge;8&sigma;</th></tr>")
+    for b, label in HISTORY_BANDS:
+        st = stats[b]
+        out.append("<tr%s><td class='l'>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%i</td><td class='l'>%s</td></tr>"
+                   % (" class='flagged'" if (st['pct'] is not None and st['pct'] < 10) else '', e(label),
+                      _fmt(st['cur'], '%.1f'), _fmt(st['med'], '%.1f'), _fmt(st['pct'], '%.0f%%'), st['n'],
+                      ('MJD %i (%s)' % (st['last'], _mjd_to_date(st['last']).strftime('%Y-%m-%d'))) if st['last'] else 'never'))
+    out.append("</table><p><a href='%s/pulsar_archive?name=%s&amp;_sort_desc=epoch'>All folds of %s in the archive index</a></p></details>"
+               % (e(ARCHIVE_INDEX), urllib.parse.quote(psr), e(psr)))
+    return '\n'.join(out)
 
 
 def write_page(summary, dirname, outdir):
@@ -380,6 +586,8 @@ def write_page(summary, dirname, outdir):
                       _fmt(f['redchi2'], '%.2f'), _fmt(None if f['mask_fraction'] is None else f['mask_fraction']*100, '%.1f%%'),
                       _fmt(f['dp_sigma'], '%+.1f'), _fmt(f['dm_search'], '%.3f'), _fmt(f['ddm'], '%+.3f')))
     out.append("</table>")
+
+    out.append(history_html(summary))
 
     if summary['headers']:
         out.append("<h2>Inputs</h2><table><tr><th class='l'>Header</th><th class='l'>Source</th><th>RA</th><th>Dec</th>"
