@@ -6,6 +6,7 @@ import matplotlib.pyplot as plt
 import sys
 from presto.infodata import infodata
 import math
+from crab_baseline import normalize_timeseries
 
 #numpoints=524288
 numpoints=131072
@@ -24,9 +25,6 @@ def scatter(t,taud=100.0,beta=0.42,phase=0,A=1.0):
     taud=abs(taud)
     A=abs(A)
     return np.piecewise(t,[t<phase,t>=phase],[0,lambda t: A*(t-phase)**beta*np.exp(-(t-phase)/taud)])
-
-def rms(num):
-	return math.sqrt(float(sum(n*n for n in num))/len(num))
 
 def prune(candlist):
   close = 100
@@ -119,10 +117,7 @@ data = np.fromfile(filenm, dtype=np.float32, count=N)
 offsetatbeginning=500
 startN=offsetatbeginning
 endN=numpoints+offsetatbeginning
-datarms=rms(data)
-mean=np.mean(data)
-data=data/datarms
-datarms=rms(data)
+normalize_timeseries(data, info.onoff if info.breaks else None)
 while endN<N:
   sys.stdout.write("%f\r" % (float(endN)/float(N)))
   sys.stdout.flush()
@@ -131,7 +126,7 @@ while endN<N:
     signal = data[startN:endN]
     result = np.correlate(signal,searchpulse[j],mode='valid')
     pulseindex = result.argmax(axis=0)
-    p0 = scipy.array([taud[j][0],taud[j][1],pulseindex,1.0])
+    p0 = np.array([taud[j][0],taud[j][1],pulseindex,1.0])
     #print "Fitting"
     try:
       popt, pcov = scipy.optimize.curve_fit(scatter, t2, signal,p0)
@@ -159,18 +154,18 @@ while endN<N:
       b=signal[minpulseindex-50:maxpulseindex+50]
       R=4
       pad_size = int(math.ceil(float(b.size)/R)*R - b.size)
-      b_padded = np.append(b, np.zeros(pad_size)*np.NaN)
+      b_padded = np.append(b, np.zeros(pad_size)*np.nan)
       dataplot=np.nanmean(b_padded.reshape(-1,R), axis=1)
       times=np.arange(0,len(dataplot),1)
       times=(times+startN+minpulseindex-50)*dt
       #plt.plot(times,newplot)
       b=modelpulse[minpulseindex-50:maxpulseindex+50]
-      b_padded = np.append(b, np.zeros(pad_size)*np.NaN)
+      b_padded = np.append(b, np.zeros(pad_size)*np.nan)
       modelplot=np.nanmean(b_padded.reshape(-1,R), axis=1)
       #plt.plot(times,newplot)
       signal=signal-modelpulse
       b=signal[minpulseindex-50:maxpulseindex+50]
-      b_padded = np.append(b, np.zeros(pad_size)*np.NaN)
+      b_padded = np.append(b, np.zeros(pad_size)*np.nan)
       data2plot=np.nanmean(b_padded.reshape(-1,R), axis=1)
       #plt.plot(times,newplot)
       pulseindex=pulseindex+startN
@@ -182,7 +177,7 @@ while endN<N:
       #  filename="DM%0.2f_%08d_%0.2fs_snr%0.1f_taud%f_beta%f.png" % (DM,pulseindex,(pulseindex*dt),stat,taud[j][0],taud[j][1])
       result = np.correlate(signal,searchpulse[j],mode='valid')
       pulseindex = result.argmax(axis=0)
-      p0 = scipy.array([100.0,0.4,pulseindex,1.0])
+      p0 = np.array([100.0,0.4,pulseindex,1.0])
       #print "Fitting"
       try:
         popt, pcov = scipy.optimize.curve_fit(scatter, t2, signal,p0)
